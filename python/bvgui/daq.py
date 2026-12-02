@@ -56,7 +56,11 @@ class DaqController:
             self._send_udp("158.109.214.78", 1813, f"{'GOGO' if action == 'start' else 'STOP'}*{exp_id}")
             return
         if entry.name == "daq02_SI1":
-            self._send_udp("158.109.215.110", 1813, f"{'GOGO' if action == 'start' else 'STOP'}*{exp_id}")
+            self._send_udp(
+                self.config.raster_listener or "158.109.214.227",
+                1813,
+                f"{'GOGO' if action == 'start' else 'STOP'}*{exp_id}",
+            )
             return
         if entry.name == "daq03_SI2":
             self._send_udp("158.109.209.18", 1821, f"{'GOGO' if action == 'start' else 'STOP'}*{exp_id}")
