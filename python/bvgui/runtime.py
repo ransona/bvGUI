@@ -498,6 +498,8 @@ class ExperimentRunner:
                 for request in raster_requests:
                     raster_targets.add((request.host, request.port))
                     self._start_raster(request)
+                if raster_requests:
+                    self.log("Raster ready; proceeding to visual stimulus/trial start")
 
                 if go_nogo_payload:
                     rig.success()
@@ -662,6 +664,10 @@ class ExperimentRunner:
 
     def _describe_raster(self, request):
         payload = dict(request.payload, action="raster_describe")
+        self.log(
+            f"Raster schema request: {request.host}:{request.port} "
+            f"{request.payload['schema_name']} / {request.payload['pattern_name']}"
+        )
         reply = send_udp_json(request.host, request.port, payload, timeout_s=10)
         duration = reply.get("duration_s")
         if reply.get("status") != "ready" or not isinstance(duration, (int, float)) or not math.isfinite(duration) or duration <= 0:
@@ -670,6 +676,11 @@ class ExperimentRunner:
 
     def _start_raster(self, request):
         self._check_abort()
+        self.log(
+            f"Raster waveform request: {request.host}:{request.port} "
+            f"{request.payload['schema_name']} / {request.payload['pattern_name']} "
+            "(before visual stimulus start)"
+        )
         reply = send_udp_json(request.host, request.port, request.payload, timeout_s=60)
         if reply.get("status") != "ready" or reply.get("request_id") != request.payload["request_id"]:
             raise RuntimeError(f"Raster preparation failed: {reply}")

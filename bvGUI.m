@@ -2272,8 +2272,14 @@ classdef bvGUI < matlab.apps.AppBase
                     end
 
                     if ~isempty(rasterParams)
+                        debugMessage(app,['Raster waveform request: ',rasterParams.schema_name,' / ', ...
+                            rasterParams.pattern_name,' (before visual stimulus start)']);
+                        drawnow;
                         rasterTrialCleanup = onCleanup(@()rasterStimulusRequest(rasterParams,'stop'));
                         rasterStimulusRequest(rasterParams,'start',@()logical(app.abortFlag));
+                        debugMessage(app,'Raster waveform request accepted by opto GUI');
+                        debugMessage(app,'Raster ready; proceeding to visual stimulus/trial start');
+                        drawnow;
                     end
                     % start trial
                     % check if it has a go/nogo feature
@@ -2896,8 +2902,14 @@ classdef bvGUI < matlab.apps.AppBase
                     end
 
                     if ~isempty(rasterParams)
+                        debugMessage(app,['Raster waveform request: ',rasterParams.schema_name,' / ', ...
+                            rasterParams.pattern_name,' (before visual stimulus start)']);
+                        drawnow;
                         rasterTrialCleanup = onCleanup(@()rasterStimulusRequest(rasterParams,'stop'));
                         rasterStimulusRequest(rasterParams,'start',@()logical(app.abortFlag));
+                        debugMessage(app,'Raster waveform request accepted by opto GUI');
+                        debugMessage(app,'Raster ready; proceeding to visual stimulus/trial start');
+                        drawnow;
                     end
                     % start trial
                     rig.start();
