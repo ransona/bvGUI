@@ -5,10 +5,17 @@ if ~strcmpi(strtrim(char(params.enable)),'1') && ~strcmpi(strtrim(char(params.en
     reply=struct('status','disabled'); return;
 end
 host=char(params.host); port=str2double(params.port);
-duration=str2double(params.duration);
+persistent durations
+if isempty(durations), durations=containers.Map('KeyType','char','ValueType','double'); end
+assert(~isfield(params,'duration'),'Remove duration from opto_raster; it belongs to the schema pattern.');
+common=any(strcmpi(strtrim(char(params.common_schema)),{'1','true'}));
+assert(any(strcmpi(strtrim(char(params.common_schema)),{'0','1','true','false'})), ...
+    'common_schema must be 0/1 or true/false.');
+mouse=''; if isfield(params,'mouse_id'), mouse=char(params.mouse_id); end
+assert(common || ~isempty(mouse),'Mouse-specific raster schema requires the experiment mouse ID.');
+identity=sprintf('%s:%d/%s/%s/%s/%d',host,port,mouse,params.schema_name,params.pattern_name,common);
 assert(~isempty(host) && isfinite(port) && port>=1 && port<=65535 && port==round(port), ...
     'Configure the opto_raster host and UDP port.');
-assert(isfinite(duration) && duration>0,'Raster duration must be positive finite seconds.');
 switch action
     case 'start'
         externalValue=lower(strtrim(char(params.external_trigger)));
@@ -17,14 +24,19 @@ switch action
         request=struct('action','raster_stimulus', ...
             'request_id',char(java.util.UUID.randomUUID()), ...
             'schema_name',char(params.schema_name),'pattern_name',char(params.pattern_name), ...
-            'duration_s',duration,'external_trigger',any(strcmp(externalValue,{'1','true'})));
+            'mouse_id',mouse,'common_schema',common,'external_trigger',any(strcmp(externalValue,{'1','true'})));
         if request.external_trigger && ~isempty(strtrim(params.external_arm_source))
             request.external_arm_source=char(params.external_arm_source);
         end
         reply=sendRequest(request,60);
         assert(strcmp(reply.status,'ready') && strcmp(reply.request_id,request.request_id), ...
             'Raster preparation failed: %s',jsonencode(reply));
+        assert(isfield(reply,'duration_s') && isfinite(reply.duration_s) && reply.duration_s>0, ...
+            'Raster server did not return the schema pattern duration.');
+        durations(identity)=reply.duration_s;
     case 'wait'
+        assert(isKey(durations,identity),'Start the raster pattern before waiting for completion.');
+        duration=durations(identity);
         timeout=str2double(params.trigger_timeout);
         assert(isfinite(timeout) && timeout>0,'trigger_timeout must be positive finite seconds.');
         if any(strcmpi(strtrim(char(params.external_trigger)),{'0','false'})), timeout=0; end

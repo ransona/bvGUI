@@ -34,10 +34,7 @@ class FeatureInstance:
 
     def duration_s(self) -> float:
         if self.type == "opto_raster":
-            try:
-                return float(self.params.get("duration", "0"))
-            except ValueError:
-                return 0.0
+            return 0.0  # Duration is authoritative in the raster schema on the server.
         onset = self.params.get("onset")
         duration = self.params.get("duration")
         if onset is None or duration is None:

@@ -1,61 +1,79 @@
-# Separate raster stimulation feature
+# Separate opto_raster feature
 
-Add **opto_raster** to a stimulus in either MATLAB or Python bvGUI. This is a
-new feature; the existing **opto_2p** definitions, handlers and wire protocol,
-and the original **opto**/Arduino feature are unchanged.
+The existing opto_2p/SLM feature and Arduino opto feature are unchanged.
+Use the independent **opto_raster** feature in MATLAB or Python bvGUI.
 
-The Python example protocol is `examples/raster_stim_test.json`. Both machine
-feature catalogs include `opto_raster.mat`, so MATLAB's normal Add Feature UI
-also discovers it. Python reads the same catalogs.
-
-Feature settings:
+## Feature fields
 
 | Field | Meaning |
 | --- | --- |
 | enable | 1 enables this request; 0 skips it |
-| schema_name | Published raster schema name, e.g. `Raster commissioning test` |
-| pattern_name | Pattern key, e.g. `checkerboard_100` or `alternating_stripes` |
-| duration | Requested finite record length in seconds |
-| external_trigger | 0 = next eligible volume after request; 1 = wait for physical TTL, then volume |
-| external_arm_source | Optional physical terminal override; required with triggering on if the schema has none |
-| trigger_timeout | Maximum additional wait for an external edge, in seconds |
-| host / port | Raster computer endpoint; defaults `158.109.214.227:8888` |
+| schema_name | Raster schema name, e.g. Raster commissioning test |
+| pattern_name | Pattern within that schema, e.g. checkerboard_100 |
+| common_schema | true selects the shared common folder; false selects the experiment mouse |
+| external_trigger | 0 = next eligible volume; 1 = wait for a physical TTL then volume |
+| external_arm_source | Optional physical terminal override, required if enabled and absent in the schema |
+| trigger_timeout | Additional time to wait for an external edge, in seconds |
+| host / port | Raster computer endpoint, currently 158.109.214.227:8888 |
 
-The raster endpoint is independent of `opto_2p_listener` and `opto_2p_port`.
-Python can use `raster_listener` / `raster_port` from bvGUI.ini if the feature's
-endpoint fields are empty. MATLAB uses the feature's host and port directly.
+**Duration has been removed from the feature.** Each pattern's duration is
+saved in the raster schema. Old protocols containing a raster duration field
+must be updated; they fail with an explicit instruction instead of silently
+changing the stimulation length. Existing opto_2p durations are unaffected.
 
-In 2P Opto Tools, choose **Stimulation Schema → Raster schema**, open the test
-schema, capture the microscope's scan settings, and **Save and select for UDP**.
-This publishes all named patterns under the selected machine/path's
-`raster_schemas/<schema name>.yaml`. The supplied raster machine configuration
-already includes the commissioning test schema. Start imaging with its volume
-counter reset while idle before each Grab. Existing MATLAB controller objects
-must be replaced by restarting MATLAB after updating the backend code.
+Mouse ID comes from the experiment's mouse selection, including test runs.
+Common-schema selection is independent of that mouse. Endpoints remain
+independent of the original opto_2p_listener and opto_2p_port settings.
+Python uses raster_listener/raster_port from bvGUI.ini when the feature's host
+or port is empty; MATLAB uses the feature's fields.
 
-The request sent after resource preload is:
+## Server storage and preparation
+
+In 2P Opto Tools, use the separate **Raster Schema** tab. The SLM Stimulation
+Schema controls retain their original location. Raster saves to the same
+save_root/schema_root conventions as SLM:
+
+- Mouse schema: `<root>/<mouse ID>/<schema name>/schema.yaml`.
+- Common schema: `<root>/common/<schema name>/schema.yaml`.
+
+The configured root is `\\ar-lab-nas1\DataServer\opto_schemas`.
+Each schema has multiple named patterns, each with a duration. The timing
+offset, AOM delay and associated MATLAB scan configuration belong to the whole
+schema. Set Mouse ID or Common schema, capture/bind MATLAB's saved scan config,
+review the vertically stacked plane masks, then save the schema.
+
+Running a schema against a different CFG file, edited file or changed live
+scan geometry fails before output is prepared. ARM and the manual Trigger
+also recheck the scan binding. Absolute motor position is excluded while
+relative plane spacing is checked, allowing common schemas across mice.
+
+## Protocol
 
 ```json
-{"action":"raster_stimulus","request_id":"unique-trial-id","schema_name":"Raster commissioning test","pattern_name":"checkerboard_100","duration_s":1.0,"external_trigger":false}
+{"action":"raster_stimulus","request_id":"unique-trial","schema_name":"Raster commissioning test","pattern_name":"alternating_stripes","mouse_id":"ESAB123","common_schema":true,"external_trigger":false}
 ```
 
-Both clients wait for the matching `ready` reply before starting the physical
-trial. Raster-only trials get a blank BonVision grating to produce the normal
-trial-start edge. With external triggering on, wire that edge to the selected
-verified DAQ input. With it off, playback starts at the next eligible imaging
-volume after the request; it is not locked to BonVision onset.
+The request contains no duration override. The ready reply carries duration_s
+from the saved pattern. Python sends raster_describe first to obtain that
+length for its blank visual trial. Both clients use the server's duration for
+completion timeout; MATLAB caches the returned duration for the active pattern.
+The client never falls back from a missing mouse schema to a common schema.
 
-Clients poll `raster_status` after the visual trial and require completed output
-before advancing. They send `raster_stop` on cleanup/abort. A lost reply is not
-retried automatically, because the command may already have executed. Unknown
-schemas/patterns, missing trigger terminals, and occupied output return errors.
+After resource preload, clients request PREP/ARM and wait for the matching
+ready reply before starting the trial. A raster-only trial gets a blank
+BonVision grating to produce the normal trial-start edge. With external
+triggering enabled, connect the physical edge to the selected verified input.
+Without it, playback starts at the next eligible imaging volume after request,
+not at a guaranteed BonVision onset.
 
-Duration includes the final low guard and is quantized to the microscope's
-resonant tick. Thus a sub-guard request may contain no HIGH ticks. The backend
-currently requires 512×512 bidirectional scanning and supported plane counts.
+Clients poll raster_status for successful completion and send raster_stop on
+cleanup/abort. A lost stimulation reply is not retried automatically. Missing
+schema/pattern, scope mismatch, stale scan config, occupied output or missing
+external terminal all produce errors. The test protocol is
+`examples/raster_stim_test.json`; catalog files for both machines have the new
+common_schema field and no raster duration field.
 
-Validation covers the Python feature catalog/client, both trigger modes in
-the R2019b MATLAB UDP client against a loopback mock, and a complete simulated
-bvGUI trial against the actual 2P Opto Tools Qt server. Physical TTL arrival,
-network routing between experiment computers and optical alignment need local
-microscope verification.
+The backend currently requires 512x512 bidirectional scanning with one or at
+least four frames per volume. Pattern duration includes the ending low guard
+and is quantized to a resonant sample tick. Actual optical output, physical
+input wiring and spatial alignment require microscope measurements.

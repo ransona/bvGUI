@@ -2128,6 +2128,7 @@ classdef bvGUI < matlab.apps.AppBase
                             case 'opto_raster'
                                 assert(isempty(rasterParams),'Only one opto_raster feature is allowed per trial.');
                                 rasterParams = featureParams;
+                                rasterParams.mouse_id = strtrim(app.AnimalIDEditField.Value);
                             case 'grating'
                                 g = [];
                                 g.angle = str2num(featureParams.angle);
@@ -2812,6 +2813,7 @@ classdef bvGUI < matlab.apps.AppBase
                             case 'opto_raster'
                                 assert(isempty(rasterParams),'Only one opto_raster feature is allowed per trial.');
                                 rasterParams = featureParams;
+                                rasterParams.mouse_id = strtrim(app.AnimalIDEditField.Value);
                             case 'grating'
                                 g = [];
                                 g.angle = str2num(featureParams.angle);

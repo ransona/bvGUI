@@ -3,6 +3,7 @@ from __future__ import annotations
 import ast
 import csv
 import json
+import math
 import random
 import socket
 import subprocess
@@ -457,8 +458,9 @@ class ExperimentRunner:
                     elif feature.type == "opto":
                         self._trigger_opto_1p(feature.params)
                     elif feature.type == "opto_raster":
-                        request = build_raster_request(feature.params, self.config)
+                        request = build_raster_request(feature.params, self.config, animal_id.strip() or animal)
                         if request:
+                            self._describe_raster(request)
                             raster_requests.append(request)
                 if len(raster_requests) > 1:
                     raise ValueError("Only one enabled opto_raster feature is allowed per stimulus")
@@ -485,7 +487,7 @@ class ExperimentRunner:
                 if needs_default_grating and raster_requests and not opto:
                     rig.grating(dict(angle="0", width="10", height="10", x="0", y="-30",
                                      contrast="0", opacity="1", phase="0", freq="0.01", speed="0",
-                                     dcycle="1", onset="0", duration=str(raster_requests[0].payload["duration_s"])))
+                                     dcycle="1", onset="0", duration=str(raster_requests[0].duration_s)))
 
                 for resource in sorted(set(resources)):
                     rig.resource(resource)
@@ -658,13 +660,25 @@ class ExperimentRunner:
             sock.settimeout(5)
             sock.sendto(command.encode("utf-8"), ("158.109.210.169", 8888))
 
+    def _describe_raster(self, request):
+        payload = dict(request.payload, action="raster_describe")
+        reply = send_udp_json(request.host, request.port, payload, timeout_s=10)
+        duration = reply.get("duration_s")
+        if reply.get("status") != "ready" or not isinstance(duration, (int, float)) or not math.isfinite(duration) or duration <= 0:
+            raise RuntimeError(f"Raster schema lookup failed: {reply}")
+        request.duration_s = float(duration)
+
     def _start_raster(self, request):
         self._check_abort()
         reply = send_udp_json(request.host, request.port, request.payload, timeout_s=60)
         if reply.get("status") != "ready" or reply.get("request_id") != request.payload["request_id"]:
             raise RuntimeError(f"Raster preparation failed: {reply}")
+        duration = reply.get("duration_s")
+        if not isinstance(duration, (int, float)) or not math.isfinite(duration) or duration <= 0:
+            raise RuntimeError("Raster server did not return the schema pattern duration")
+        request.duration_s = float(duration)
         self.log(f"Raster ready: {request.payload['schema_name']} / {request.payload['pattern_name']}, "
-                 f"{request.payload['duration_s']} s, external_trigger={request.payload['external_trigger']}")
+                 f"{request.duration_s} s, external_trigger={request.payload['external_trigger']}")
 
     def _wait_for_raster_idle(self, request):
         deadline = time.monotonic() + request.wait_timeout_s
