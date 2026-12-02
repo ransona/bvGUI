@@ -16,23 +16,12 @@ assert(common || ~isempty(mouse),'Mouse-specific raster schema requires the expe
 identity=sprintf('%s:%d/%s/%s/%s/%d',host,port,mouse,params.schema_name,params.pattern_name,common);
 assert(~isempty(host) && isfinite(port) && port>=1 && port<=65535 && port==round(port), ...
     'Configure the opto_raster host and UDP port.');
-if isfield(params,'external_trigger')
-    externalValue=lower(strtrim(char(params.external_trigger)));
-    assert(any(strcmp(externalValue,{'0','1','true','false'})), ...
-        'external_trigger must be 0/1 or true/false.');
-else
-    % A UDP raster request defaults to a physical external arm.
-    externalValue='1';
-end
 switch action
     case 'start'
         request=struct('action','raster_stimulus', ...
             'request_id',char(java.util.UUID.randomUUID()), ...
             'schema_name',char(params.schema_name),'pattern_name',char(params.pattern_name), ...
-            'mouse_id',mouse,'common_schema',common,'external_trigger',any(strcmp(externalValue,{'1','true'})));
-        if request.external_trigger && ~isempty(strtrim(params.external_arm_source))
-            request.external_arm_source=char(params.external_arm_source);
-        end
+            'mouse_id',mouse,'common_schema',common);
         reply=sendRequest(request,60);
         assert(strcmp(reply.status,'ready') && strcmp(reply.request_id,request.request_id), ...
             'Raster preparation failed: %s',jsonencode(reply));
@@ -44,7 +33,6 @@ switch action
         duration=durations(identity);
         timeout=str2double(params.trigger_timeout);
         assert(isfinite(timeout) && timeout>0,'trigger_timeout must be positive finite seconds.');
-        if any(strcmpi(externalValue,{'0','false'})), timeout=0; end
         deadline=tic;
         while toc(deadline)<duration+timeout+5
             drawnow limitrate;

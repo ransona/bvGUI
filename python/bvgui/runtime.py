@@ -677,8 +677,11 @@ class ExperimentRunner:
         if not isinstance(duration, (int, float)) or not math.isfinite(duration) or duration <= 0:
             raise RuntimeError("Raster server did not return the schema pattern duration")
         request.duration_s = float(duration)
-        self.log(f"Raster ready: {request.payload['schema_name']} / {request.payload['pattern_name']}, "
-                 f"{request.duration_s} s, external_trigger={request.payload['external_trigger']}")
+        self.log(
+            f"Raster ready: {request.payload['schema_name']} / "
+            f"{request.payload['pattern_name']}, {request.duration_s} s; "
+            "trigger policy is controlled by the opto GUI"
+        )
 
     def _wait_for_raster_idle(self, request):
         deadline = time.monotonic() + request.wait_timeout_s

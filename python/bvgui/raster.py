@@ -24,11 +24,7 @@ class RasterRequest:
     def wait_timeout_s(self):
         if self.duration_s is None:
             raise ValueError("Resolve the schema pattern duration before playback")
-        return (
-            self.duration_s
-            + (self.trigger_timeout_s if self.payload["external_trigger"] else 0)
-            + 5
-        )
+        return self.duration_s + self.trigger_timeout_s + 5
 
 
 def build_raster_request(params, config, mouse_id=""):
@@ -37,6 +33,10 @@ def build_raster_request(params, config, mouse_id=""):
     if "duration" in params or "duration_s" in params:
         raise ValueError(
             "Remove duration from opto_raster; it is defined by the schema pattern"
+        )
+    if "external_trigger" in params or "external_arm_source" in params:
+        raise ValueError(
+            "Configure raster trigger mode and arm source in the opto GUI config.ini"
         )
     host = str(params.get("host", "") or config.raster_listener).strip()
     port = int(params.get("port", "") or config.raster_port)
@@ -54,9 +54,6 @@ def build_raster_request(params, config, mouse_id=""):
         raise ValueError(
             "Mouse-specific raster schemas require the experiment mouse ID"
         )
-    # UDP raster requests default to external arm so a missing feature field
-    # cannot accidentally turn a microscope stimulus into a software trigger.
-    external = boolean(params.get("external_trigger", "1"), "external_trigger")
     payload = dict(
         action="raster_stimulus",
         request_id=str(uuid.uuid4()),
@@ -64,9 +61,5 @@ def build_raster_request(params, config, mouse_id=""):
         pattern_name=pattern,
         mouse_id=mouse_id,
         common_schema=common,
-        external_trigger=external,
     )
-    source = params.get("external_arm_source", "").strip()
-    if external and source:
-        payload["external_arm_source"] = source
     return RasterRequest(host, port, payload, timeout)

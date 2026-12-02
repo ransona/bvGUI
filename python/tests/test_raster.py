@@ -19,26 +19,26 @@ def test_separate_raster_feature_catalog():
             for item in load_feature_catalog(root / "configs" / machine / "features")
         }
         assert "opto_2p" in catalog and "opto_raster" in catalog
-        assert "external_trigger" in catalog["opto_raster"].params
+        assert "external_trigger" not in catalog["opto_raster"].params
+        assert "external_arm_source" not in catalog["opto_raster"].params
         assert "common_schema" in catalog["opto_raster"].params
         assert "duration" not in catalog["opto_raster"].params
         assert "external_trigger" not in catalog["opto_2p"].params
 
 
-def test_explicit_raster_request_and_duration():
+def test_raster_request_and_duration():
     config = SimpleNamespace(raster_listener="127.0.0.1", raster_port=8888)
     request = build_raster_request(
         dict(
             schema_name="Raster commissioning test",
             pattern_name="checkerboard_100",
             common_schema="true",
-            external_trigger="0",
         ),
         config,
     )
     assert "duration_s" not in request.payload
     assert request.payload["common_schema"] is True
-    assert request.payload["external_trigger"] is False
+    assert "external_trigger" not in request.payload
     assert request.payload["action"] == "raster_stimulus"
 
 
@@ -82,7 +82,12 @@ def test_raster_client_ready_completion_and_stop_protocol():
 
 
 @pytest.mark.parametrize(
-    "params", [{"duration": "nan"}, {"duration": "0"}, {"external_trigger": "maybe"}]
+    "params", [
+        {"duration": "nan"},
+        {"duration": "0"},
+        {"external_trigger": "maybe"},
+        {"external_arm_source": "/PXI1Slot4/PFI0"},
+    ]
 )
 def test_invalid_requests(params):
     config = SimpleNamespace(raster_listener="127.0.0.1", raster_port=8888)

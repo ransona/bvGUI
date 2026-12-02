@@ -14,7 +14,7 @@ import pytest
     os.environ.get("BVG_TEST_MATLAB") != "1",
     reason="Set BVG_TEST_MATLAB=1 for offline MATLAB UDP client test",
 )
-def test_matlab_raster_client_both_trigger_modes():
+def test_matlab_raster_client_uses_opto_gui_trigger_settings():
     root = Path(__file__).resolve().parents[2]
     server = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     server.bind(("127.0.0.1", 0))
@@ -23,7 +23,7 @@ def test_matlab_raster_client_both_trigger_modes():
 
     def serve():
         try:
-            for _ in range(6):
+            for _ in range(3):
                 data, address = server.recvfrom(65535)
                 message = json.loads(data)
                 messages.append(message)
@@ -49,9 +49,7 @@ def test_matlab_raster_client_both_trigger_modes():
         f"addpath({quote(root)}); load({quote(root / 'configs/ar-lab-tl1/features/opto_raster.mat')}); "
         "params=cell2struct(featureType.vals',featureType.params); params.host='127.0.0.1'; "
         f"params.port='{server.getsockname()[1]}'; "
-        "params.external_arm_source='/PXI1Slot4/PFI0'; "
-        "for mode=0:1; params.external_trigger=num2str(mode); "
-        "rasterStimulusRequest(params,'start'); rasterStimulusRequest(params,'wait'); rasterStimulusRequest(params,'stop'); end; "
+        "rasterStimulusRequest(params,'start'); rasterStimulusRequest(params,'wait'); rasterStimulusRequest(params,'stop'); "
         f"issues=checkcode({quote(root / 'bvGUI.m')},'-id'); "
         "assert(~any(strcmp({issues.id},'SYNER'))); disp('MATLAB_RASTER_CLIENT_PASSED');"
     )
@@ -64,9 +62,11 @@ def test_matlab_raster_client_both_trigger_modes():
         )
         assert process.returncode == 0, process.stdout + process.stderr
         thread.join(timeout=2)
-        assert len(messages) == 6
+        assert len(messages) == 3
         plays = [m for m in messages if m["action"] == "raster_stimulus"]
-        assert [m["external_trigger"] for m in plays] == [False, True]
+        assert len(plays) == 1
+        assert "external_trigger" not in plays[0]
+        assert "external_arm_source" not in plays[0]
         assert all("duration_s" not in m for m in plays)
         assert all(m["common_schema"] is True for m in plays)
     finally:
