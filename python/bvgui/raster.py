@@ -28,8 +28,6 @@ class RasterRequest:
 
 
 def build_raster_request(params, config, mouse_id=""):
-    if not boolean(params.get("enable", "1"), "enable"):
-        return None
     if "duration" in params or "duration_s" in params:
         raise ValueError(
             "Remove duration from opto_raster; it is defined by the schema pattern"
@@ -38,9 +36,9 @@ def build_raster_request(params, config, mouse_id=""):
         raise ValueError(
             "Configure raster trigger mode and arm source in the opto GUI config.ini"
         )
-    host = str(params.get("host", "") or config.raster_listener).strip()
-    port = int(params.get("port", "") or config.raster_port)
-    timeout = float(params.get("trigger_timeout", "30"))
+    host = str(config.raster_listener).strip()
+    port = int(config.raster_port)
+    timeout = float(config.raster_trigger_timeout_s)
     if not host or not 1 <= port <= 65535:
         raise ValueError("Configure the opto_raster host and UDP port")
     if not math.isfinite(timeout) or timeout <= 0:

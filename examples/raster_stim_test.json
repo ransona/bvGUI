@@ -11,12 +11,8 @@
         {
           "type": "opto_raster",
           "params": {
-            "enable": "1",
             "schema_name": "Raster commissioning test",
             "pattern_name": "checkerboard_100",
-            "trigger_timeout": "30",
-            "host": "158.109.214.227",
-            "port": "8888",
             "common_schema": "true"
           }
         }

@@ -1,10 +1,13 @@
 function reply = rasterStimulusRequest(params, action, cancelled)
 %RASTERSTIMULUSREQUEST Separate opto_raster client; no opto_2p/SLM commands.
 if nargin < 3, cancelled=@()false; end
-if ~strcmpi(strtrim(char(params.enable)),'1') && ~strcmpi(strtrim(char(params.enable)),'true')
-    reply=struct('status','disabled'); return;
-end
-host=char(params.host); port=str2double(params.port);
+% Transport and timeout are machine-level settings, not feature properties.
+host=getenv('BVG_RASTER_HOST'); if isempty(host), host='158.109.214.227'; end
+portValue=getenv('BVG_RASTER_PORT'); if isempty(portValue), portValue='8888'; end
+port=str2double(portValue);
+timeoutValue=getenv('BVG_RASTER_TRIGGER_TIMEOUT_S');
+if isempty(timeoutValue), timeoutValue='30'; end
+triggerTimeout=str2double(timeoutValue);
 persistent durations
 if isempty(durations), durations=containers.Map('KeyType','char','ValueType','double'); end
 assert(~isfield(params,'duration'),'Remove duration from opto_raster; it belongs to the schema pattern.');
@@ -15,7 +18,7 @@ mouse=''; if isfield(params,'mouse_id'), mouse=char(params.mouse_id); end
 assert(common || ~isempty(mouse),'Mouse-specific raster schema requires the experiment mouse ID.');
 identity=sprintf('%s:%d/%s/%s/%s/%d',host,port,mouse,params.schema_name,params.pattern_name,common);
 assert(~isempty(host) && isfinite(port) && port>=1 && port<=65535 && port==round(port), ...
-    'Configure the opto_raster host and UDP port.');
+    'Configure the raster endpoint in the bvGUI machine settings.');
 switch action
     case 'start'
         request=struct('action','raster_stimulus', ...
@@ -31,7 +34,7 @@ switch action
     case 'wait'
         assert(isKey(durations,identity),'Start the raster pattern before waiting for completion.');
         duration=durations(identity);
-        timeout=str2double(params.trigger_timeout);
+        timeout=triggerTimeout;
         assert(isfinite(timeout) && timeout>0,'trigger_timeout must be positive finite seconds.');
         deadline=tic;
         while toc(deadline)<duration+timeout+5

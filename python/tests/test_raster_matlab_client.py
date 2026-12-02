@@ -48,7 +48,8 @@ def test_matlab_raster_client_uses_opto_gui_trigger_settings():
     code = (
         f"addpath({quote(root)}); load({quote(root / 'configs/ar-lab-tl1/features/opto_raster.mat')}); "
         "params=cell2struct(featureType.vals',featureType.params); params.host='127.0.0.1'; "
-        f"params.port='{server.getsockname()[1]}'; "
+        f"setenv('BVG_RASTER_HOST','127.0.0.1'); setenv('BVG_RASTER_PORT','{server.getsockname()[1]}'); "
+        "setenv('BVG_RASTER_TRIGGER_TIMEOUT_S','30'); "
         "rasterStimulusRequest(params,'start'); rasterStimulusRequest(params,'wait'); rasterStimulusRequest(params,'stop'); "
         f"issues=checkcode({quote(root / 'bvGUI.m')},'-id'); "
         "assert(~any(strcmp({issues.id},'SYNER'))); disp('MATLAB_RASTER_CLIENT_PASSED');"

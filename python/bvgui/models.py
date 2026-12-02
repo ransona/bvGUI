@@ -126,6 +126,7 @@ class MachineConfig:
     opto2p_port: int | None
     raster_listener: str = ""
     raster_port: int = 8888
+    raster_trigger_timeout_s: float = 30.0
 
 
 @dataclass

@@ -89,6 +89,7 @@ def load_machine_config(selected_machine: str | None = None) -> MachineConfig:
         opto2p_port=opto_port,
         raster_listener=str(network.get("raster_listener", "")).strip(),
         raster_port=int(network.get("raster_port", "8888")),
+        raster_trigger_timeout_s=float(network.get("raster_trigger_timeout_s", "30")),
     )
 
 

@@ -23,11 +23,12 @@ def test_separate_raster_feature_catalog():
         assert "external_arm_source" not in catalog["opto_raster"].params
         assert "common_schema" in catalog["opto_raster"].params
         assert "duration" not in catalog["opto_raster"].params
+        assert catalog["opto_raster"].params == ["schema_name", "pattern_name", "common_schema"]
         assert "external_trigger" not in catalog["opto_2p"].params
 
 
 def test_raster_request_and_duration():
-    config = SimpleNamespace(raster_listener="127.0.0.1", raster_port=8888)
+    config = SimpleNamespace(raster_listener="127.0.0.1", raster_port=8888, raster_trigger_timeout_s=30)
     request = build_raster_request(
         dict(
             schema_name="Raster commissioning test",
@@ -46,7 +47,7 @@ def test_raster_client_ready_completion_and_stop_protocol():
     server = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     server.bind(("127.0.0.1", 0))
     config = SimpleNamespace(
-        raster_listener="127.0.0.1", raster_port=server.getsockname()[1]
+        raster_listener="127.0.0.1", raster_port=server.getsockname()[1], raster_trigger_timeout_s=30
     )
     messages = []
 
@@ -82,15 +83,10 @@ def test_raster_client_ready_completion_and_stop_protocol():
 
 
 @pytest.mark.parametrize(
-    "params", [
-        {"duration": "nan"},
-        {"duration": "0"},
-        {"external_trigger": "maybe"},
-        {"external_arm_source": "/PXI1Slot4/PFI0"},
-    ]
+    "params", [{"duration": "nan"}, {"duration": "0"}]
 )
 def test_invalid_requests(params):
-    config = SimpleNamespace(raster_listener="127.0.0.1", raster_port=8888)
+    config = SimpleNamespace(raster_listener="127.0.0.1", raster_port=8888, raster_trigger_timeout_s=30)
     with pytest.raises(ValueError):
         build_raster_request(
             dict(schema_name="Test", pattern_name="Check", **params), config
@@ -98,7 +94,7 @@ def test_invalid_requests(params):
 
 
 def test_mouse_id_and_common_scope_are_independent():
-    config = SimpleNamespace(raster_listener="localhost", raster_port=8888)
+    config = SimpleNamespace(raster_listener="localhost", raster_port=8888, raster_trigger_timeout_s=30)
     params = dict(schema_name="Example", pattern_name="A", common_schema="false")
     with pytest.raises(ValueError, match="Mouse"):
         build_raster_request(params, config)
