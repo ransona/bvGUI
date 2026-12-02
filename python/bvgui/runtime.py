@@ -17,6 +17,7 @@ from .config import load_machine_config
 from .daq import DaqController
 from .models import FeatureDefinition, MachineConfig, Protocol, RunArtifacts, Stimulus
 from .osc import OscClient, RigClient
+from .raster import build_raster_request
 
 
 LogFn = Callable[[str], None]
@@ -390,6 +391,7 @@ class ExperimentRunner:
             timeline_output_dir=timeline_dir,
         )
         opto_active = False
+        raster_targets = set()
         osc = OscClient(self.config.bv_server, 4002, timeout_s=30) if use_real_bonvision else None
         rig = RigClient(osc) if osc is not None else SimulatedRigClient(self.log)
         try:
@@ -439,6 +441,7 @@ class ExperimentRunner:
                 needs_default_grating = True
                 go_nogo_payload: dict[str, str] | None = None
                 vr_payload: dict[str, str] | None = None
+                raster_requests = []
                 for feature in stimulus.features:
                     if feature.type in {"grating", "movie", "go_nogo"}:
                         needs_default_grating = False
@@ -453,6 +456,12 @@ class ExperimentRunner:
                         vr_payload = feature.params
                     elif feature.type == "opto":
                         self._trigger_opto_1p(feature.params)
+                    elif feature.type == "opto_raster":
+                        request = build_raster_request(feature.params, self.config)
+                        if request:
+                            raster_requests.append(request)
+                if len(raster_requests) > 1:
+                    raise ValueError("Only one enabled opto_raster feature is allowed per stimulus")
 
                 if needs_default_grating and opto:
                     rig.grating(
@@ -473,11 +482,20 @@ class ExperimentRunner:
                         }
                     )
 
+                if needs_default_grating and raster_requests and not opto:
+                    rig.grating(dict(angle="0", width="10", height="10", x="0", y="-30",
+                                     contrast="0", opacity="1", phase="0", freq="0.01", speed="0",
+                                     dcycle="1", onset="0", duration=str(raster_requests[0].payload["duration_s"])))
+
                 for resource in sorted(set(resources)):
                     rig.resource(resource)
                 if not test_mode or resources:
                     rig.preload()
                     self._sleep_with_abort(max(0.0, pause_after_preload_s))
+
+                for request in raster_requests:
+                    raster_targets.add((request.host, request.port))
+                    self._start_raster(request)
 
                 if go_nogo_payload:
                     rig.success()
@@ -513,6 +531,8 @@ class ExperimentRunner:
 
                 if opto:
                     self._wait_for_opto_idle()
+                for request in raster_requests:
+                    self._wait_for_raster_idle(request)
                 self._sleep_with_abort(max(0.0, iti_seq[trial_index - 1]))
 
             if use_real_bonvision:
@@ -526,6 +546,13 @@ class ExperimentRunner:
             self._hash_outputs(local_exp_dir)
             return artifacts
         finally:
+            for host, port in raster_targets:
+                try:
+                    reply = send_udp_json(host, port, {"action": "raster_stop"}, timeout_s=3)
+                    if reply.get("status") != "ready":
+                        self.log(f"raster_stop failed: {reply}")
+                except Exception as exc:
+                    self.log(f"raster_stop failed: {exc}")
             try:
                 rig.clear()
                 rig.experiment("")
@@ -630,6 +657,28 @@ class ExperimentRunner:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
             sock.settimeout(5)
             sock.sendto(command.encode("utf-8"), ("158.109.210.169", 8888))
+
+    def _start_raster(self, request):
+        self._check_abort()
+        reply = send_udp_json(request.host, request.port, request.payload, timeout_s=60)
+        if reply.get("status") != "ready" or reply.get("request_id") != request.payload["request_id"]:
+            raise RuntimeError(f"Raster preparation failed: {reply}")
+        self.log(f"Raster ready: {request.payload['schema_name']} / {request.payload['pattern_name']}, "
+                 f"{request.payload['duration_s']} s, external_trigger={request.payload['external_trigger']}")
+
+    def _wait_for_raster_idle(self, request):
+        deadline = time.monotonic() + request.wait_timeout_s
+        while time.monotonic() < deadline:
+            self._check_abort()
+            reply = send_udp_json(request.host, request.port, {"action": "raster_status"}, timeout_s=5)
+            if reply.get("status") != "ready":
+                raise RuntimeError(f"Raster status failed: {reply}")
+            if reply.get("idle"):
+                if not reply.get("raster", {}).get("completed", False):
+                    raise RuntimeError("Raster output stopped before completing the requested record")
+                return
+            self._sleep_with_abort(0.1)
+        raise TimeoutError("Raster did not finish; check imaging frame clocks and the external TTL")
 
     def _run_vr_command(self, params: dict[str, str]) -> None:
         command = params.get("vr_command", "").strip()

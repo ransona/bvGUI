@@ -33,6 +33,11 @@ class FeatureInstance:
         return FeatureInstance(type=self.type, params=dict(self.params))
 
     def duration_s(self) -> float:
+        if self.type == "opto_raster":
+            try:
+                return float(self.params.get("duration", "0"))
+            except ValueError:
+                return 0.0
         onset = self.params.get("onset")
         duration = self.params.get("duration")
         if onset is None or duration is None:
@@ -122,6 +127,8 @@ class MachineConfig:
     hash_script: str
     opto2p_listener: str
     opto2p_port: int | None
+    raster_listener: str = ""
+    raster_port: int = 8888
 
 
 @dataclass

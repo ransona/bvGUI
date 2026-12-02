@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "variables": "",
+  "iti": "1",
+  "sequence_repeats": "1",
+  "randomize": false,
+  "stimuli": [
+    {
+      "reps": 1,
+      "features": [
+        {
+          "type": "opto_raster",
+          "params": {
+            "enable": "1",
+            "schema_name": "Raster commissioning test",
+            "pattern_name": "checkerboard_100",
+            "duration": "1",
+            "external_trigger": "0",
+            "external_arm_source": "",
+            "trigger_timeout": "30",
+            "host": "158.109.214.227",
+            "port": "8888"
+          }
+        }
+      ]
+    }
+  ],
+  "source_path": ""
+}

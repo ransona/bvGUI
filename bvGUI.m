@@ -2117,12 +2117,17 @@ classdef bvGUI < matlab.apps.AppBase
 %                     % add grating to rig
 %                     rig.gratings(g);   
                     
+                    rasterParams = [];
+                    clear rasterTrialCleanup;
                     % generate commands to send stim to BV server
                     for iFeature = 1:length(expDataEval(completeStimSeq(iTrial)).features)
                         featureParamsCell = expDataEval(completeStimSeq(iTrial)).features(iFeature).params;
                         featureParams = cell2struct(expDataEval(completeStimSeq(iTrial)).features(iFeature).vals',expDataEval(completeStimSeq(iTrial)).features(iFeature).params);
                         % determine feature type and build stimulus
                         switch bvData.expData.stims(completeStimSeq(iTrial)).features(iFeature).name{1}
+                            case 'opto_raster'
+                                assert(isempty(rasterParams),'Only one opto_raster feature is allowed per trial.');
+                                rasterParams = featureParams;
                             case 'grating'
                                 g = [];
                                 g.angle = str2num(featureParams.angle);
@@ -2217,6 +2222,17 @@ classdef bvGUI < matlab.apps.AppBase
                         end
 
                     end
+                    if ~isempty(rasterParams) && ~needsDefaultTriggerGrating
+                        rasterHasVisual = false;
+                        rasterFeatures = bvData.expData.stims(completeStimSeq(iTrial)).features;
+                        for rasterIndex = 1:numel(rasterFeatures)
+                            rasterHasVisual = rasterHasVisual || any(strcmp(rasterFeatures(rasterIndex).name{1}, ...
+                                {'grating','movie','go_nogo'}));
+                        end
+                        if ~rasterHasVisual
+                            app.addDefaultBonvisionTriggerGrating(rig);
+                        end
+                    end
                     if needsDefaultTriggerGrating
                         app.debugMessage('Added default zero-contrast grating for opto_2p-only trial');
                         app.addDefaultBonvisionTriggerGrating(rig);
@@ -2254,6 +2270,10 @@ classdef bvGUI < matlab.apps.AppBase
                         app.pauseWithEvents(0.5);
                     end
 
+                    if ~isempty(rasterParams)
+                        rasterTrialCleanup = onCleanup(@()rasterStimulusRequest(rasterParams,'stop'));
+                        rasterStimulusRequest(rasterParams,'start',@()logical(app.abortFlag));
+                    end
                     % start trial
                     % check if it has a go/nogo feature
                     if go_nogo_trial.enable
@@ -2304,6 +2324,17 @@ classdef bvGUI < matlab.apps.AppBase
                     while(isempty(datagram))
                         datagram = u.receive();
                         drawnow limitrate;
+                        if ~isempty(rasterParams) && app.abortFlag
+                            break;
+                        end
+                    end
+                    if ~isempty(rasterParams) && app.abortFlag
+                        clear rasterTrialCleanup;
+                        break;
+                    end
+                    if ~isempty(rasterParams)
+                        rasterStimulusRequest(rasterParams,'wait',@()logical(app.abortFlag));
+                        clear rasterTrialCleanup;
                     end
                     if trialOpto2pData.enabled && ~app.abortFlag
                         [success, trialOpto2pErr] = app.waitForOpto2pIdle(config);
@@ -2757,6 +2788,8 @@ classdef bvGUI < matlab.apps.AppBase
                     end
                     rig.experiment(metadata);
                     needsDefaultTriggerGrating = app.trialNeedsDefaultBonvisionTrigger(expDataEval, iStim);
+                    rasterParams = [];
+                    clear rasterTrialCleanup;
                     % generate commands to send stim to BV server
                     for iFeature = 1:length(bvData.expData.stims(completeStimSeq(iTrial)).features)
                         featureParamsCell = bvData.expData.stims(completeStimSeq(iTrial)).features(iFeature).params;
@@ -2776,6 +2809,9 @@ classdef bvGUI < matlab.apps.AppBase
                         end
                         % determine feature type and build stimulus
                         switch bvData.expData.stims(completeStimSeq(iTrial)).features(iFeature).name{1}
+                            case 'opto_raster'
+                                assert(isempty(rasterParams),'Only one opto_raster feature is allowed per trial.');
+                                rasterParams = featureParams;
                             case 'grating'
                                 g = [];
                                 g.angle = str2num(featureParams.angle);
@@ -2813,6 +2849,17 @@ classdef bvGUI < matlab.apps.AppBase
                                 rig.video(v);
                         end
                     end
+                    if ~isempty(rasterParams) && ~needsDefaultTriggerGrating
+                        rasterHasVisual = false;
+                        rasterFeatures = bvData.expData.stims(completeStimSeq(iTrial)).features;
+                        for rasterIndex = 1:numel(rasterFeatures)
+                            rasterHasVisual = rasterHasVisual || any(strcmp(rasterFeatures(rasterIndex).name{1}, ...
+                                {'grating','movie','go_nogo'}));
+                        end
+                        if ~rasterHasVisual
+                            app.addDefaultBonvisionTriggerGrating(rig);
+                        end
+                    end
                     if needsDefaultTriggerGrating
                         app.debugMessage('Added default zero-contrast grating for opto_2p-only trial');
                         app.addDefaultBonvisionTriggerGrating(rig);
@@ -2846,6 +2893,10 @@ classdef bvGUI < matlab.apps.AppBase
                         app.pauseWithEvents(0.5);
                     end
 
+                    if ~isempty(rasterParams)
+                        rasterTrialCleanup = onCleanup(@()rasterStimulusRequest(rasterParams,'stop'));
+                        rasterStimulusRequest(rasterParams,'start',@()logical(app.abortFlag));
+                    end
                     % start trial
                     rig.start();
                     % wait for end of trial
@@ -2853,6 +2904,17 @@ classdef bvGUI < matlab.apps.AppBase
                     while(isempty(datagram))
                         datagram = u.receive();
                         drawnow limitrate;
+                        if ~isempty(rasterParams) && app.abortFlag
+                            break;
+                        end
+                    end
+                    if ~isempty(rasterParams) && app.abortFlag
+                        clear rasterTrialCleanup;
+                        break;
+                    end
+                    if ~isempty(rasterParams)
+                        rasterStimulusRequest(rasterParams,'wait',@()logical(app.abortFlag));
+                        clear rasterTrialCleanup;
                     end
                     if trialOpto2pData.enabled
                         [success, trialOpto2pErr] = app.waitForOpto2pIdle(config);

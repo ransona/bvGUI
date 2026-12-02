@@ -87,6 +87,8 @@ def load_machine_config(selected_machine: str | None = None) -> MachineConfig:
         hash_script=str(paths.get("hash_script", "")).strip(),
         opto2p_listener=str(network.get("opto_2p_listener", "")).strip(),
         opto2p_port=opto_port,
+        raster_listener=str(network.get("raster_listener", "")).strip(),
+        raster_port=int(network.get("raster_port", "8888")),
     )
 
 
