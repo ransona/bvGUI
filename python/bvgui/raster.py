@@ -54,7 +54,9 @@ def build_raster_request(params, config, mouse_id=""):
         raise ValueError(
             "Mouse-specific raster schemas require the experiment mouse ID"
         )
-    external = boolean(params.get("external_trigger", "0"), "external_trigger")
+    # UDP raster requests default to external arm so a missing feature field
+    # cannot accidentally turn a microscope stimulus into a software trigger.
+    external = boolean(params.get("external_trigger", "1"), "external_trigger")
     payload = dict(
         action="raster_stimulus",
         request_id=str(uuid.uuid4()),
