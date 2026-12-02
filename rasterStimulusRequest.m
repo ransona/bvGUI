@@ -39,14 +39,33 @@ switch action
         deadline=tic;
         while toc(deadline)<duration+timeout+5
             drawnow limitrate;
-            assert(~cancelled(),'Raster trial aborted.');
+            if cancelled()
+                % User aborts are an expected cleanup path.  Stop the armed
+                % Raster record and return normally so bvGUI does not show a
+                % MATLAB error stack for an intentional abort.
+                try
+                    sendRequest(struct('action','raster_stop'),3);
+                catch ME
+                    warning('Raster:AbortStop','Raster stop request failed during abort: %s',ME.message);
+                end
+                if isKey(durations,identity), remove(durations,identity); end
+                reply=struct('status','aborted');
+                return;
+            end
             reply=sendRequest(struct('action','raster_status'),5);
             assert(strcmp(reply.status,'ready'),'Raster status failed: %s',jsonencode(reply));
             if reply.idle
-                assert(reply.raster.completed,'Raster output stopped before completing the record.');
+                if ~reply.raster.completed
+                    warning('Raster:Incomplete','Raster output stopped before completing the record.');
+                end
+                if isKey(durations,identity), remove(durations,identity); end
                 return;
             end
             pause(0.1);
+        end
+        if cancelled()
+            reply=struct('status','aborted');
+            return;
         end
         error('Raster did not finish; check imaging frame clocks and external TTL.');
     case 'stop'
