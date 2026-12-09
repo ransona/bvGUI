@@ -40,6 +40,7 @@ classdef bvGUI < matlab.apps.AppBase
         Openvalve1Button               matlab.ui.control.Button
         NewFeatureListBoxLabel_2       matlab.ui.control.Label
         NewButton                      matlab.ui.control.Button
+        ImportSchemaButton             matlab.ui.control.Button
         RunButton                      matlab.ui.control.Button
         SaveButton                     matlab.ui.control.Button
         LoadButton                     matlab.ui.control.Button
@@ -60,6 +61,7 @@ classdef bvGUI < matlab.apps.AppBase
     properties (Access = public)
         abortFlag = 0; % Whether you want to abort if stimulus run is ongoing
         photoStimStarted = false; % Whether opto_2p photostimulation has been triggered in this run
+        lastExperimentUser = ''; % Last selected experiment user for this app session
         currentExperimentLogPath = ''; % Experiment-level log for the current session
     end
 
@@ -76,51 +78,94 @@ classdef bvGUI < matlab.apps.AppBase
             end
         end        
       
-        function result = send_udp_command(app, server, port, msg)
-            % Define the timeout period in seconds (10 minutes)
-            timeoutPeriod = 600;
-        
-            % Create the UDP socket
-            udpSocket = udp(server, port);
-            fopen(udpSocket);
+        function [result, detail] = send_udp_command(app, server, port, msg, timeoutPeriod)
+            if nargin < 5 || isempty(timeoutPeriod)
+                timeoutPeriod = 30;
+            end
+            udpSocket = [];
+            detail = '';
         
             try
+                udpSocket = app.createUdpSocket(timeoutPeriod);
                 % Send the provided message
-                fwrite(udpSocket, msg);
+                app.writeUdpPayload(udpSocket, server, port, msg);
         
                 % Wait for the response
-                startTime = tic; % Start timer
-                while udpSocket.BytesAvailable == 0
-                    elapsedTime = toc(startTime);
-                    if elapsedTime > timeoutPeriod
-                        result = -1; % Timeout reached, return failure
-                        return;
-                    end
-                    pause(0.1); % Short pause to avoid busy waiting
+                response = app.waitForUdpBytes(udpSocket, timeoutPeriod, false);
+                if isempty(response)
+                    result = -1; % Timeout reached, return failure
+                    detail = 'Timed out waiting for UDP reply.';
+                    return;
                 end
         
                 % Read and process the response
-                response = fread(udpSocket, udpSocket.BytesAvailable);
-                responseStr = char(response');
+                responseStr = char(response(:)');
+                responseChars = double(responseStr);
+                keepMask = responseChars >= 32 | responseChars == 9 | responseChars == 10 | responseChars == 13;
+                responseStr = responseStr(keepMask);
+                responseStr = strtrim(responseStr);
+                detail = responseStr;
                 
                 % Check the server response and return success or failure
-                if strcmp(responseStr, '1')
+                if strcmp(responseStr, '1') || strcmpi(responseStr, 'OK')
                     result = 1; % Success
                 elseif strcmp(responseStr, '-1')
                     result = -1; % Failure
                 else
                     result = -1; % Unexpected response
+                    detail = ['Unexpected reply: ', responseStr];
                 end
-            catch
+            catch err
                 % If an error occurs, return failure
                 result = -1;
+                detail = err.message;
             end
         
             % Close the UDP socket
-            fclose(udpSocket);
-            delete(udpSocket);
-            clear udpSocket;
+            app.cleanupUdpSocket(udpSocket);
             
+        end
+
+        function [success, detail] = send_udp_command_no_reply(app, server, port, msg)
+            success = true;
+            detail = '';
+            udpSocket = [];
+
+            try
+                udpSocket = app.createUdpSocket(5);
+                app.writeUdpPayload(udpSocket, server, port, msg);
+            catch err
+                success = false;
+                detail = err.message;
+            end
+
+            app.cleanupUdpSocket(udpSocket);
+        end
+
+        function [result, detail] = send_udp_command_with_prompt(app, server, port, msg, initialTimeout, promptTitle)
+            if nargin < 6 || isempty(promptTitle)
+                promptTitle = 'UDP wait';
+            end
+
+            waitTimeout = initialTimeout;
+            while true
+                [result, detail] = app.send_udp_command(server, port, msg, waitTimeout);
+                if result == 1
+                    return;
+                end
+
+                if strcmp(detail, 'Timed out waiting for UDP reply.')
+                    choice = questdlg( ...
+                        ['No UDP reply received after ',num2str(waitTimeout),' seconds. Keep waiting?'], ...
+                        promptTitle, ...
+                        'Keep waiting', 'Stop waiting', 'Stop waiting');
+                    if strcmp(choice, 'Keep waiting')
+                        waitTimeout = 30;
+                        continue;
+                    end
+                end
+                return;
+            end
         end
 
         function repoRoot = getRepoRoot(app)
@@ -510,9 +555,12 @@ classdef bvGUI < matlab.apps.AppBase
             end
         end
 
-        function [success, errMsg] = sendExperimentParams(app, config, expID, stimulusConditions, trialConditionIndices)
+        function [success, errMsg] = sendExperimentParams(app, config, expID, stimulusConditions, trialConditionIndices, jsonDumpDir)
             success = true;
             errMsg = '';
+            if nargin < 6
+                jsonDumpDir = '';
+            end
 
             if isempty(config.opto2pListener)
                 app.debugMessage(['Opto server not configured on machine ',config.machineName,': network.opto_2p_listener is not configured; not sending trial info.']);
@@ -523,39 +571,50 @@ classdef bvGUI < matlab.apps.AppBase
                 return;
             end
 
-            udpSocket = [];
             timeoutPeriod = 600;
             % Updating an experiment clears ScanImage state and can take several seconds.
             % Do not retransmit during that transition, because each retry is the same request.
             replyWaitPeriod = 10;
 
             try
-                udpSocket = udp(config.opto2pListener, config.opto2pPort);
-                udpSocket.Timeout = timeoutPeriod;
-                udpSocket.InputBufferSize = 65535;
-                udpSocket.OutputBufferSize = 65535;
-                fopen(udpSocket);
+                udpSocket = app.createUdpSocket(timeoutPeriod);
                 udpCleaner = onCleanup(@() app.cleanupUdpSocket(udpSocket)); %#ok<NASGU>
 
-                payload = struct( ...
-                    'action', 'update_experiment_params', ...
-                    'expID', expID);
-                payload.stimulus_conditions = stimulusConditions;
-                payload.trial_condition_indices = trialConditionIndices;
-                jsonPayload = jsonencode(payload);
-                fprintf(1,'UPDATE_EXPERIMENT_PARAMS_JSON_BEGIN\n%s\nUPDATE_EXPERIMENT_PARAMS_JSON_END\n', jsonPayload);
+                paramsPayload = struct('expID', expID);
+                paramsPayload.stimulus_conditions = stimulusConditions;
+                paramsPayload.trial_condition_indices = trialConditionIndices;
+                paramsJsonPayload = jsonencode(paramsPayload);
+                notificationPayload = struct('action', 'update_experiment_params', 'expID', expID);
+                notificationPayload.stimulus_conditions = stimulusConditions;
+                notificationPayload.trial_condition_indices = trialConditionIndices;
+                jsonPayload = jsonencode(notificationPayload);
+                if ~isempty(jsonDumpDir)
+                    jsonPath = fullfile(jsonDumpDir, [expID,'_update_experiment_params.json']);
+                    [fileId, fileErr] = fopen(jsonPath, 'w');
+                    if fileId < 0
+                        success = false;
+                        errMsg = ['Could not write update_experiment_params JSON to ',jsonPath,': ',fileErr];
+                        return;
+                    end
+                    fwrite(fileId, paramsJsonPayload, 'char');
+                    fwrite(fileId, newline, 'char');
+                    fclose(fileId);
+                    app.debugMessage(['Saved update_experiment_params JSON to ',jsonPath]);
+                    notificationPayload = struct( ...
+                        'action', 'update_experiment_params', ...
+                        'expID', expID, ...
+                        'params_path', jsonPath);
+                    jsonPayload = jsonencode(notificationPayload);
+                end
+                fprintf(1,'UPDATE_EXPERIMENT_PARAMS_JSON_BEGIN\n%s\nUPDATE_EXPERIMENT_PARAMS_JSON_END\n', paramsJsonPayload);
+                fprintf(1,'UPDATE_EXPERIMENT_PARAMS_UDP_JSON_BEGIN\n%s\nUPDATE_EXPERIMENT_PARAMS_UDP_JSON_END\n', jsonPayload);
                 maxAttempts = 1;
                 response = [];
                 for attempt = 1:maxAttempts
                     app.debugMessage(['Sending update_experiment_params attempt ',num2str(attempt),'/',num2str(maxAttempts),' for ',num2str(numel(stimulusConditions)),' stimulus conditions via ',config.opto2pListener,':',num2str(config.opto2pPort)]);
-                    fwrite(udpSocket, unicode2native(jsonPayload,'UTF-8'), 'uint8');
-                    startTime = tic;
-                    while udpSocket.BytesAvailable == 0 && toc(startTime) <= replyWaitPeriod
-                        drawnow limitrate;
-                        pause(0.1);
-                    end
-                    if udpSocket.BytesAvailable > 0
-                        response = fread(udpSocket, udpSocket.BytesAvailable, 'uint8');
+                    app.writeUdpPayload(udpSocket, config.opto2pListener, config.opto2pPort, unicode2native(jsonPayload,'UTF-8'));
+                    response = app.waitForUdpBytes(udpSocket, replyWaitPeriod, true);
+                    if ~isempty(response)
                         break;
                     end
                     if attempt < maxAttempts
@@ -570,7 +629,7 @@ classdef bvGUI < matlab.apps.AppBase
                 [reply, responseText, decodedOk] = app.decodeUdpJsonReply(response);
                 if ~decodedOk
                     success = false;
-                    errMsg = ['Invalid update_experiment_params JSON reply: ',responseText];
+                    errMsg = sprintf('Invalid update_experiment_params JSON reply: %s', app.jsonValueToText(responseText));
                     return;
                 end
 
@@ -585,11 +644,13 @@ classdef bvGUI < matlab.apps.AppBase
                     return;
                 end
 
-                replyStatus = char(string(reply.status));
+                app.debugMessage(['update_experiment_params reply.status class: ',class(reply.status)]);
+                replyStatus = app.jsonValueToText(reply.status);
                 if strcmp(replyStatus,'error')
                     replyError = 'Unknown update_experiment_params error';
                     if isfield(reply,'error')
-                        replyError = char(string(reply.error));
+                        app.debugMessage(['update_experiment_params reply.error class: ',class(reply.error)]);
+                        replyError = app.jsonValueToText(reply.error);
                     end
                     success = false;
                     errMsg = ['update_experiment_params error: ',replyError];
@@ -605,6 +666,9 @@ classdef bvGUI < matlab.apps.AppBase
             catch err
                 success = false;
                 errMsg = ['update_experiment_params failed: ',err.message];
+                for iStack = 1:numel(err.stack)
+                    app.debugMessage(['update_experiment_params stack ',num2str(iStack),': ',err.stack(iStack).name,' line ',num2str(err.stack(iStack).line)]);
+                end
             end
         end
 
@@ -623,15 +687,10 @@ classdef bvGUI < matlab.apps.AppBase
                 return;
             end
 
-            udpSocket = [];
             timeoutPeriod = 600;
 
             try
-                udpSocket = udp(config.opto2pListener, config.opto2pPort);
-                udpSocket.Timeout = timeoutPeriod;
-                udpSocket.InputBufferSize = 65535;
-                udpSocket.OutputBufferSize = 65535;
-                fopen(udpSocket);
+                udpSocket = app.createUdpSocket(timeoutPeriod);
                 udpCleaner = onCleanup(@() app.cleanupUdpSocket(udpSocket)); %#ok<NASGU>
 
                 payload = struct( ...
@@ -639,24 +698,18 @@ classdef bvGUI < matlab.apps.AppBase
                     'trial_index', trialIndex);
                 jsonPayload = jsonencode(payload);
                 app.debugMessage(['Sending start_trial index ',num2str(trialIndex),' via ',config.opto2pListener,':',num2str(config.opto2pPort)]);
-                fwrite(udpSocket, unicode2native(jsonPayload,'UTF-8'), 'uint8');
+                app.writeUdpPayload(udpSocket, config.opto2pListener, config.opto2pPort, unicode2native(jsonPayload,'UTF-8'));
 
-                startTime = tic;
-                while udpSocket.BytesAvailable == 0
-                    if toc(startTime) > timeoutPeriod
-                        success = false;
-                        errMsg = ['Timed out waiting for start_trial confirmation for index ',num2str(trialIndex)];
-                        return;
-                    end
-                    drawnow limitrate;
-                    pause(0.1);
+                response = app.waitForUdpBytes(udpSocket, timeoutPeriod, true);
+                if isempty(response)
+                    success = false;
+                    errMsg = ['Timed out waiting for start_trial confirmation for index ',num2str(trialIndex)];
+                    return;
                 end
-
-                response = fread(udpSocket, udpSocket.BytesAvailable, 'uint8');
                 [reply, responseText, decodedOk] = app.decodeUdpJsonReply(response);
                 if ~decodedOk
                     success = false;
-                    errMsg = ['Invalid start_trial JSON reply for index ',num2str(trialIndex),': ',responseText];
+                    errMsg = sprintf('Invalid start_trial JSON reply for index %d: %s', trialIndex, app.jsonValueToText(responseText));
                     return;
                 end
 
@@ -671,11 +724,11 @@ classdef bvGUI < matlab.apps.AppBase
                     return;
                 end
 
-                replyStatus = char(string(reply.status));
+                replyStatus = app.jsonValueToText(reply.status);
                 if strcmp(replyStatus,'error')
                     replyError = 'Unknown start_trial error';
                     if isfield(reply,'error')
-                        replyError = char(string(reply.error));
+                        replyError = app.jsonValueToText(reply.error);
                     end
                     success = false;
                     errMsg = ['start_trial error for index ',num2str(trialIndex),': ',replyError];
@@ -757,14 +810,9 @@ classdef bvGUI < matlab.apps.AppBase
 
             app.debugMessage('Registering per-trial opto_2p preparation plan');
 
-            udpSocket = [];
             timeoutPeriod = 600;
             try
-                udpSocket = udp(config.opto2pListener, config.opto2pPort);
-                udpSocket.Timeout = timeoutPeriod;
-                udpSocket.InputBufferSize = 65535;
-                udpSocket.OutputBufferSize = 65535;
-                fopen(udpSocket);
+                udpSocket = app.createUdpSocket(timeoutPeriod);
                 udpCleaner = onCleanup(@() app.cleanupUdpSocket(udpSocket)); %#ok<NASGU>
 
                 payload = struct( ...
@@ -773,26 +821,20 @@ classdef bvGUI < matlab.apps.AppBase
                     'expID', expID, ...
                     'seq_nums', prepData.seqNums);
                 jsonPayload = jsonencode(payload);
-                seqNumSummary = strjoin(cellstr(string(prepData.seqNums)),', ');
+                seqNumSummary = strjoin(app.jsonValueToTextCell(prepData.seqNums),', ');
                 app.debugMessage(['Registering opto_2p trial plan for seq_nums [',seqNumSummary,'] via ',config.opto2pListener,':',num2str(config.opto2pPort)]);
-                fwrite(udpSocket, unicode2native(jsonPayload,'UTF-8'), 'uint8');
+                app.writeUdpPayload(udpSocket, config.opto2pListener, config.opto2pPort, unicode2native(jsonPayload,'UTF-8'));
 
-                startTime = tic;
-                while udpSocket.BytesAvailable == 0
-                    if toc(startTime) > timeoutPeriod
-                        success = false;
-                        errMsg = ['Timed out waiting for opto_2p confirmation for seq_nums [',seqNumSummary,']'];
-                        return;
-                    end
-                    drawnow limitrate;
-                    pause(0.1);
+                response = app.waitForUdpBytes(udpSocket, timeoutPeriod, true);
+                if isempty(response)
+                    success = false;
+                    errMsg = ['Timed out waiting for opto_2p confirmation for seq_nums [',seqNumSummary,']'];
+                    return;
                 end
-
-                response = fread(udpSocket, udpSocket.BytesAvailable, 'uint8');
                 [reply, responseText, decodedOk] = app.decodeUdpJsonReply(response);
                 if ~decodedOk
                     success = false;
-                    errMsg = ['Invalid opto_2p JSON reply for seq_nums [',seqNumSummary,']: ',responseText];
+                    errMsg = sprintf('Invalid opto_2p JSON reply for seq_nums [%s]: %s', seqNumSummary, app.jsonValueToText(responseText));
                     return;
                 end
 
@@ -801,12 +843,12 @@ classdef bvGUI < matlab.apps.AppBase
                     errMsg = 'Unexpected opto_2p prep action in reply.';
                     return;
                 end
-                if ~isfield(reply,'schema_name') || ~strcmp(char(string(reply.schema_name)),prepData.schemaName)
+                if ~isfield(reply,'schema_name') || ~strcmp(app.jsonValueToText(reply.schema_name),prepData.schemaName)
                     success = false;
                     errMsg = 'Schema mismatch in opto_2p prep reply.';
                     return;
                 end
-                if ~isfield(reply,'expID') || ~strcmp(char(string(reply.expID)),expID)
+                if ~isfield(reply,'expID') || ~strcmp(app.jsonValueToText(reply.expID),expID)
                     success = false;
                     errMsg = 'expID mismatch in opto_2p prep reply.';
                     return;
@@ -817,11 +859,11 @@ classdef bvGUI < matlab.apps.AppBase
                     return;
                 end
 
-                replyStatus = char(string(reply.status));
+                replyStatus = app.jsonValueToText(reply.status);
                 if strcmp(replyStatus,'error')
                     replyError = 'Unknown opto_2p error';
                     if isfield(reply,'error')
-                        replyError = char(string(reply.error));
+                        replyError = app.jsonValueToText(reply.error);
                     end
                     success = false;
                     errMsg = ['Opto_2p prep error: ',replyError];
@@ -835,17 +877,17 @@ classdef bvGUI < matlab.apps.AppBase
 
                 preparedSeqNumsSummary = '';
                 if isfield(reply,'prepared_seq_nums')
-                    preparedSeqNumsSummary = strjoin(cellstr(string(reply.prepared_seq_nums)),', ');
+                    preparedSeqNumsSummary = strjoin(app.jsonValueToTextCell(reply.prepared_seq_nums),', ');
                 end
 
                 preparedSequenceNamesSummary = '';
                 if isfield(reply,'prepared_sequence_names')
-                    preparedSequenceNamesSummary = strjoin(cellstr(string(reply.prepared_sequence_names)),', ');
+                    preparedSequenceNamesSummary = strjoin(app.jsonValueToTextCell(reply.prepared_sequence_names),', ');
                 end
 
                 patternSummary = '';
                 if isfield(reply,'pattern_names')
-                    patternNames = cellstr(string(reply.pattern_names));
+                    patternNames = app.jsonValueToTextCell(reply.pattern_names);
                     patternSummary = strjoin(patternNames,', ');
                 end
 
@@ -884,15 +926,10 @@ classdef bvGUI < matlab.apps.AppBase
                 return;
             end
 
-            udpSocket = [];
             timeoutPeriod = 600;
 
             try
-                udpSocket = udp(config.opto2pListener, config.opto2pPort);
-                udpSocket.Timeout = timeoutPeriod;
-                udpSocket.InputBufferSize = 65535;
-                udpSocket.OutputBufferSize = 65535;
-                fopen(udpSocket);
+                udpSocket = app.createUdpSocket(timeoutPeriod);
                 udpCleaner = onCleanup(@() app.cleanupUdpSocket(udpSocket)); %#ok<NASGU>
 
                 payload = struct( ...
@@ -902,24 +939,18 @@ classdef bvGUI < matlab.apps.AppBase
                     'seq_num', trialData.seqNum);
                 jsonPayload = jsonencode(payload);
                 app.debugMessage(['Triggering opto_2p for seq_num ',num2str(trialData.seqNum),' via ',config.opto2pListener,':',num2str(config.opto2pPort)]);
-                fwrite(udpSocket, unicode2native(jsonPayload,'UTF-8'), 'uint8');
+                app.writeUdpPayload(udpSocket, config.opto2pListener, config.opto2pPort, unicode2native(jsonPayload,'UTF-8'));
 
-                startTime = tic;
-                while udpSocket.BytesAvailable == 0
-                    if toc(startTime) > timeoutPeriod
-                        success = false;
-                        errMsg = ['Timed out waiting for opto_2p trigger confirmation for seq_num ',num2str(trialData.seqNum)];
-                        return;
-                    end
-                    drawnow limitrate;
-                    pause(0.1);
+                response = app.waitForUdpBytes(udpSocket, timeoutPeriod, true);
+                if isempty(response)
+                    success = false;
+                    errMsg = ['Timed out waiting for opto_2p trigger confirmation for seq_num ',num2str(trialData.seqNum)];
+                    return;
                 end
-
-                response = fread(udpSocket, udpSocket.BytesAvailable, 'uint8');
                 [reply, responseText, decodedOk] = app.decodeUdpJsonReply(response);
                 if ~decodedOk
                     success = false;
-                    errMsg = ['Invalid opto_2p trigger JSON reply for seq_num ',num2str(trialData.seqNum),': ',responseText];
+                    errMsg = sprintf('Invalid opto_2p trigger JSON reply for seq_num %d: %s', trialData.seqNum, app.jsonValueToText(responseText));
                     return;
                 end
 
@@ -928,12 +959,12 @@ classdef bvGUI < matlab.apps.AppBase
                     errMsg = ['Unexpected opto_2p trigger action for seq_num ',num2str(trialData.seqNum)];
                     return;
                 end
-                if ~isfield(reply,'schema_name') || ~strcmp(char(string(reply.schema_name)),trialData.schemaName)
+                if ~isfield(reply,'schema_name') || ~strcmp(app.jsonValueToText(reply.schema_name),trialData.schemaName)
                     success = false;
                     errMsg = ['Schema mismatch in opto_2p trigger reply for seq_num ',num2str(trialData.seqNum)];
                     return;
                 end
-                if ~isfield(reply,'expID') || ~strcmp(char(string(reply.expID)),expID)
+                if ~isfield(reply,'expID') || ~strcmp(app.jsonValueToText(reply.expID),expID)
                     success = false;
                     errMsg = ['expID mismatch in opto_2p trigger reply for seq_num ',num2str(trialData.seqNum)];
                     return;
@@ -944,7 +975,7 @@ classdef bvGUI < matlab.apps.AppBase
                     return;
                 end
 
-                replySeqNum = str2double(char(string(reply.seq_num)));
+                replySeqNum = app.jsonValueToDouble(reply.seq_num);
                 if isnan(replySeqNum) || replySeqNum ~= trialData.seqNum
                     success = false;
                     errMsg = ['seq_num mismatch in opto_2p trigger reply for seq_num ',num2str(trialData.seqNum)];
@@ -956,11 +987,11 @@ classdef bvGUI < matlab.apps.AppBase
                     return;
                 end
 
-                replyStatus = char(string(reply.status));
+                replyStatus = app.jsonValueToText(reply.status);
                 if strcmp(replyStatus,'error')
                     replyError = 'Unknown opto_2p trigger error';
                     if isfield(reply,'error')
-                        replyError = char(string(reply.error));
+                        replyError = app.jsonValueToText(reply.error);
                     end
                     success = false;
                     errMsg = ['Opto_2p trigger error for seq_num ',num2str(trialData.seqNum),': ',replyError];
@@ -974,11 +1005,11 @@ classdef bvGUI < matlab.apps.AppBase
 
                 sequenceName = '';
                 if isfield(reply,'sequence_name')
-                    sequenceName = char(string(reply.sequence_name));
+                    sequenceName = app.jsonValueToText(reply.sequence_name);
                 end
                 stimulusGroupsSummary = '';
                 if isfield(reply,'stimulus_groups')
-                    stimulusGroupsSummary = strjoin(cellstr(string(reply.stimulus_groups)),', ');
+                    stimulusGroupsSummary = strjoin(app.jsonValueToTextCell(reply.stimulus_groups),', ');
                 end
 
                 if isempty(stimulusGroupsSummary)
@@ -1008,38 +1039,27 @@ classdef bvGUI < matlab.apps.AppBase
                 return;
             end
 
-            udpSocket = [];
             timeoutPeriod = 600;
 
             try
-                udpSocket = udp(config.opto2pListener, config.opto2pPort);
-                udpSocket.Timeout = timeoutPeriod;
-                udpSocket.InputBufferSize = 65535;
-                udpSocket.OutputBufferSize = 65535;
-                fopen(udpSocket);
+                udpSocket = app.createUdpSocket(timeoutPeriod);
                 udpCleaner = onCleanup(@() app.cleanupUdpSocket(udpSocket)); %#ok<NASGU>
 
                 payload = struct('action', 'abort_photo_stim');
                 jsonPayload = jsonencode(payload);
                 app.debugMessage(['Sending abort_photo_stim via ',config.opto2pListener,':',num2str(config.opto2pPort)]);
-                fwrite(udpSocket, unicode2native(jsonPayload,'UTF-8'), 'uint8');
+                app.writeUdpPayload(udpSocket, config.opto2pListener, config.opto2pPort, unicode2native(jsonPayload,'UTF-8'));
 
-                startTime = tic;
-                while udpSocket.BytesAvailable == 0
-                    if toc(startTime) > timeoutPeriod
-                        success = false;
-                        errMsg = 'Timed out waiting for abort_photo_stim confirmation.';
-                        return;
-                    end
-                    drawnow limitrate;
-                    pause(0.1);
+                response = app.waitForUdpBytes(udpSocket, timeoutPeriod, true);
+                if isempty(response)
+                    success = false;
+                    errMsg = 'Timed out waiting for abort_photo_stim confirmation.';
+                    return;
                 end
-
-                response = fread(udpSocket, udpSocket.BytesAvailable, 'uint8');
                 [reply, responseText, decodedOk] = app.decodeUdpJsonReply(response);
                 if ~decodedOk
                     success = false;
-                    errMsg = ['Invalid abort_photo_stim JSON reply: ',responseText];
+                    errMsg = sprintf('Invalid abort_photo_stim JSON reply: %s', app.jsonValueToText(responseText));
                     return;
                 end
 
@@ -1054,11 +1074,11 @@ classdef bvGUI < matlab.apps.AppBase
                     return;
                 end
 
-                replyStatus = char(string(reply.status));
+                replyStatus = app.jsonValueToText(reply.status);
                 if strcmp(replyStatus,'error')
                     replyError = 'Unknown abort_photo_stim error';
                     if isfield(reply,'error')
-                        replyError = char(string(reply.error));
+                        replyError = app.jsonValueToText(reply.error);
                     end
                     success = false;
                     errMsg = ['abort_photo_stim error: ',replyError];
@@ -1089,41 +1109,31 @@ classdef bvGUI < matlab.apps.AppBase
                 return;
             end
 
-            udpSocket = [];
             timeoutPeriod = 600;
             pollInterval = 0.25;
             startTime = tic;
             app.debugMessage('Check photostimulation completed');
 
             try
-                udpSocket = udp(config.opto2pListener, config.opto2pPort);
-                udpSocket.Timeout = timeoutPeriod;
-                udpSocket.InputBufferSize = 65535;
-                udpSocket.OutputBufferSize = 65535;
-                fopen(udpSocket);
+                udpSocket = app.createUdpSocket(timeoutPeriod);
                 udpCleaner = onCleanup(@() app.cleanupUdpSocket(udpSocket)); %#ok<NASGU>
 
                 while true
                     payload = struct('action', 'check_idle');
                     jsonPayload = jsonencode(payload);
-                    fwrite(udpSocket, unicode2native(jsonPayload,'UTF-8'), 'uint8');
+                    app.writeUdpPayload(udpSocket, config.opto2pListener, config.opto2pPort, unicode2native(jsonPayload,'UTF-8'));
 
-                    responseWaitStart = tic;
-                    while udpSocket.BytesAvailable == 0
-                        if toc(responseWaitStart) > timeoutPeriod || toc(startTime) > timeoutPeriod
-                            success = false;
-                            errMsg = 'Timed out waiting for check_idle confirmation.';
-                            return;
-                        end
-                        drawnow limitrate;
-                        pause(0.05);
+                    remainingTimeout = max(timeoutPeriod - toc(startTime), 0);
+                    response = app.waitForUdpBytes(udpSocket, remainingTimeout, true);
+                    if isempty(response)
+                        success = false;
+                        errMsg = 'Timed out waiting for check_idle confirmation.';
+                        return;
                     end
-
-                    response = fread(udpSocket, udpSocket.BytesAvailable, 'uint8');
                     [reply, responseText, decodedOk] = app.decodeUdpJsonReply(response);
                     if ~decodedOk
                         success = false;
-                        errMsg = ['Invalid check_idle JSON reply: ',responseText];
+                        errMsg = sprintf('Invalid check_idle JSON reply: %s', app.jsonValueToText(responseText));
                         return;
                     end
 
@@ -1138,11 +1148,11 @@ classdef bvGUI < matlab.apps.AppBase
                         return;
                     end
 
-                    replyStatus = char(string(reply.status));
+                    replyStatus = app.jsonValueToText(reply.status);
                     if strcmp(replyStatus,'error')
                         replyError = 'Unknown check_idle error';
                         if isfield(reply,'error')
-                            replyError = char(string(reply.error));
+                            replyError = app.jsonValueToText(reply.error);
                         end
                         success = false;
                         errMsg = ['check_idle error: ',replyError];
@@ -1162,7 +1172,7 @@ classdef bvGUI < matlab.apps.AppBase
                     if isIdle
                         idleReason = '';
                         if isfield(reply,'reason')
-                            idleReason = char(string(reply.reason));
+                            idleReason = app.jsonValueToText(reply.reason);
                         end
                         if isempty(idleReason)
                             app.debugMessage('Photostim reported idle.');
@@ -1180,7 +1190,7 @@ classdef bvGUI < matlab.apps.AppBase
 
                     nextPollDelay = pollInterval;
                     if isfield(reply,'expected_idle_after_s')
-                        expectedIdleAfter = str2double(char(string(reply.expected_idle_after_s)));
+                        expectedIdleAfter = app.jsonValueToDouble(reply.expected_idle_after_s);
                         if ~isnan(expectedIdleAfter) && isfinite(expectedIdleAfter) && expectedIdleAfter > 0
                             nextPollDelay = expectedIdleAfter + 0.05;
                             app.debugMessage(['Waiting for opto_2p to completed (expected in ',num2str(expectedIdleAfter),' secs)']);
@@ -1212,16 +1222,81 @@ classdef bvGUI < matlab.apps.AppBase
             end
         end
 
+        function udpSocket = createUdpSocket(app, timeoutPeriod, localPort)
+            if nargin < 4 || isempty(localPort)
+                udpSocket = udpport("datagram", "IPV4");
+            else
+                udpSocket = udpport("datagram", "IPV4", "LocalPort", localPort);
+            end
+            udpSocket.Timeout = timeoutPeriod;
+        end
+
+        function writeUdpPayload(app, udpSocket, remoteHost, remotePort, payloadBytes)
+            if isstring(payloadBytes)
+                payloadBytes = unicode2native(char(payloadBytes), 'UTF-8');
+            elseif ischar(payloadBytes)
+                payloadBytes = unicode2native(payloadBytes, 'UTF-8');
+            else
+                payloadBytes = uint8(payloadBytes);
+            end
+            write(udpSocket, payloadBytes, "uint8", remoteHost, remotePort);
+        end
+
+        function response = waitForUdpBytes(app, udpSocket, timeoutPeriod, processEvents)
+            if nargin < 5
+                processEvents = true;
+            end
+
+            response = [];
+            startTime = tic;
+            while udpSocket.NumDatagramsAvailable == 0
+                if toc(startTime) > timeoutPeriod
+                    return;
+                end
+                if processEvents
+                    drawnow limitrate;
+                end
+                pause(0.05);
+            end
+
+            response = app.readSingleUdpDatagram(udpSocket);
+        end
+
+        function response = readSingleUdpDatagram(app, udpSocket)
+            response = read(udpSocket, 1, 'uint8');
+            response = app.normalizeUdpReadData(response);
+        end
+
+        function payloadBytes = normalizeUdpReadData(app, rawData)
+            if isobject(rawData)
+                if isprop(rawData, 'Data')
+                    rawData = rawData.Data;
+                elseif numel(rawData) == 1
+                    try
+                        rawData = rawData.Data;
+                    catch
+                        error('Unsupported udpport datagram object returned by read().');
+                    end
+                else
+                    error('Unsupported multi-datagram object returned by read().');
+                end
+            elseif isstruct(rawData) && isfield(rawData, 'Data')
+                rawData = rawData.Data;
+            end
+
+            payloadBytes = uint8(rawData(:)');
+        end
+
         function cleanupUdpSocket(app, udpSocket)
             if isempty(udpSocket)
                 return;
             end
             try
-                fclose(udpSocket);
+                configureCallback(udpSocket, "off");
             catch
             end
             try
-                delete(udpSocket);
+                clear udpSocket;
             catch
             end
         end
@@ -1247,6 +1322,12 @@ classdef bvGUI < matlab.apps.AppBase
             reply = struct();
             success = false;
             rawResponseText = native2unicode(uint8(response)','UTF-8');
+            if isstring(rawResponseText)
+                rawResponseText = char(rawResponseText);
+            elseif ~ischar(rawResponseText)
+                rawResponseText = char(rawResponseText);
+            end
+            rawResponseText = rawResponseText(:)';
             responseText = strtrim(rawResponseText);
 
             try
@@ -1256,8 +1337,11 @@ classdef bvGUI < matlab.apps.AppBase
             catch
             end
 
-            responseText = regexprep(rawResponseText,'[\x00-\x1F]+','');
+            responseChars = double(rawResponseText);
+            keepMask = responseChars >= 32 | responseChars == 9 | responseChars == 10 | responseChars == 13;
+            responseText = rawResponseText(keepMask);
             responseText = strtrim(responseText);
+            responseText = responseText(:)';
 
             firstBrace = find(responseText == '{', 1, 'first');
             lastBrace = find(responseText == '}', 1, 'last');
@@ -1266,6 +1350,7 @@ classdef bvGUI < matlab.apps.AppBase
             end
 
             responseText = responseText(firstBrace:lastBrace);
+            responseText = responseText(:)';
 
             try
                 reply = jsondecode(responseText);
@@ -1275,6 +1360,53 @@ classdef bvGUI < matlab.apps.AppBase
                 fprintf(1,'RAW_REPLY_BEGIN\n%s\nRAW_REPLY_END\n', rawResponseText);
                 fprintf(1,'CLEAN_REPLY_BEGIN\n%s\nCLEAN_REPLY_END\n', responseText);
                 success = false;
+            end
+        end
+
+        function textValue = jsonValueToText(app, rawValue)
+            if isstring(rawValue)
+                textValue = char(join(rawValue, ", "));
+            elseif ischar(rawValue)
+                textValue = rawValue;
+            elseif isnumeric(rawValue) || islogical(rawValue)
+                if isscalar(rawValue)
+                    textValue = num2str(rawValue);
+                else
+                    textValue = strjoin(arrayfun(@num2str, rawValue(:)', 'UniformOutput', false), ', ');
+                end
+            elseif iscell(rawValue)
+                textValue = strjoin(cellfun(@(x) app.jsonValueToText(x), rawValue, 'UniformOutput', false), ', ');
+            else
+                try
+                    textValue = char(jsonencode(rawValue));
+                catch
+                    textValue = strtrim(evalc('disp(rawValue)'));
+                end
+            end
+        end
+
+        function textValues = jsonValueToTextCell(app, rawValue)
+            if iscell(rawValue)
+                textValues = cellfun(@(x) app.jsonValueToText(x), rawValue, 'UniformOutput', false);
+            elseif isstring(rawValue)
+                textValues = cellstr(rawValue(:));
+            elseif ischar(rawValue)
+                textValues = {rawValue};
+            elseif isnumeric(rawValue) || islogical(rawValue)
+                textValues = arrayfun(@num2str, rawValue(:)', 'UniformOutput', false);
+            else
+                textValues = {app.jsonValueToText(rawValue)};
+            end
+        end
+
+        function numericValue = jsonValueToDouble(app, rawValue)
+            if isnumeric(rawValue) || islogical(rawValue)
+                numericValue = double(rawValue);
+                if ~isscalar(numericValue)
+                    numericValue = numericValue(1);
+                end
+            else
+                numericValue = str2double(app.jsonValueToText(rawValue));
             end
         end
 
@@ -1366,6 +1498,96 @@ classdef bvGUI < matlab.apps.AppBase
             %       if length(app.FeedbackListBox.Items)>30
             %         app.FeedbackListBox.Items(1:length(app.FeedbackListBox.Items)-30)=[];
             %       end
+        end
+
+        function schemaDir = getDefaultOptoSchemaDir(app)
+            schemaDir = '\\AR-LAB-NAS1\DataServer\opto_schemas';
+        end
+
+        function loadExperimentDataIntoGui(app, expData, stimFilename)
+            global bvData;
+            app.ensureBvDataInitialized();
+            bvData.expData = expData;
+            if nargin >= 3
+                bvData.stim_filename = stimFilename;
+            end
+            app.StimulusListBox.Tag = '';
+            app.FeatureListBox.Tag = '';
+            app.FeatureListBox.Value = {};
+            app.bvUpdateGUI;
+        end
+
+        function [experimentDescription, experimentUser, cancelled] = promptExperimentStartInfo(app, defaultDescription)
+            users = {'adamranson','albertestop','joaoribeiros','rubencorreia','yannickbollmann'};
+            experimentDescription = '';
+            experimentUser = '';
+            cancelled = true;
+            if isempty(app.lastExperimentUser)
+                dropdownUsers = [{''}, users];
+                selectedUserIndex = 1;
+            else
+                dropdownUsers = users;
+                selectedUserIndex = find(strcmp(users, app.lastExperimentUser), 1);
+                if isempty(selectedUserIndex)
+                    dropdownUsers = [{''}, users];
+                    selectedUserIndex = 1;
+                end
+            end
+
+            dlg = dialog('Name','Experiment info','WindowStyle','modal','Visible','off','Position',[100 100 380 170]);
+            movegui(dlg,'center');
+            uicontrol('Parent',dlg,'Style','text','String','Description','HorizontalAlignment','left','Position',[20 120 100 20]);
+            descriptionEdit = uicontrol('Parent',dlg,'Style','edit','String',defaultDescription,'HorizontalAlignment','left','Position',[125 120 235 24]);
+            uicontrol('Parent',dlg,'Style','text','String','User','HorizontalAlignment','left','Position',[20 80 100 20]);
+            userPopup = uicontrol('Parent',dlg,'Style','popupmenu','String',dropdownUsers,'Value',selectedUserIndex,'Position',[125 80 235 24]);
+            uicontrol('Parent',dlg,'Style','pushbutton','String','OK','Position',[185 25 80 28],'Callback',@okCallback);
+            uicontrol('Parent',dlg,'Style','pushbutton','String','Cancel','Position',[280 25 80 28],'Callback',@cancelCallback);
+            dlg.CloseRequestFcn = @cancelCallback;
+            dlg.Visible = 'on';
+            uiwait(dlg);
+
+            function okCallback(~,~)
+                experimentDescription = char(descriptionEdit.String);
+                selectedUser = dropdownUsers{userPopup.Value};
+                if isempty(strtrim(selectedUser))
+                    msgbox('Please select a user before starting the experiment.','User required','warn');
+                    return;
+                end
+                experimentUser = selectedUser;
+                app.lastExperimentUser = experimentUser;
+                cancelled = false;
+                delete(dlg);
+            end
+
+            function cancelCallback(~,~)
+                cancelled = true;
+                delete(dlg);
+            end
+        end
+
+        function [success, errMsg] = writeExperimentMetadata(app, expSavePath, expID, animalID, experimentUser, experimentDescription, stimFilename)
+            success = true;
+            errMsg = '';
+            metadata = struct( ...
+                'expID', expID, ...
+                'animalID', animalID, ...
+                'user', experimentUser, ...
+                'description', experimentDescription, ...
+                'stim_filename', stimFilename, ...
+                'remote_experiment_dir', expSavePath, ...
+                'created_at', char(datetime('now','TimeZone','local','Format','yyyy-MM-dd HH:mm:ss Z')));
+
+            metadataPath = fullfile(expSavePath, [expID,'_experiment_metadata.json']);
+            [fileId, fileErr] = fopen(metadataPath, 'w');
+            if fileId < 0
+                success = false;
+                errMsg = ['Could not write experiment metadata to ',metadataPath,': ',fileErr];
+                return;
+            end
+            fwrite(fileId, jsonencode(metadata), 'char');
+            fwrite(fileId, newline, 'char');
+            fclose(fileId);
+            app.debugMessage(['Saved experiment metadata to ',metadataPath]);
         end
 
         function [finalComment, discardExperiment] = promptFinalComment(app)
@@ -1723,12 +1945,32 @@ classdef bvGUI < matlab.apps.AppBase
             app.UIFigure.Visible = 'on';
             if exist('expData','var')
                 [~,bvData.stim_filename,~] = fileparts(file);
-                bvData.expData = expData;
-                app.StimulusListBox.Tag = '';
-                app.FeatureListBox.Tag = '';
-                app.FeatureListBox.Value = {};
-                app.bvUpdateGUI;
+                app.loadExperimentDataIntoGui(expData, bvData.stim_filename);
             end
+        end
+
+        % Button pushed function: ImportSchemaButton
+        function ImportSchemaButtonPushed(app, event)
+            schemaDir = app.getDefaultOptoSchemaDir();
+            [file,path] = uigetfile({'schema.yaml;schema.yml;*.yaml;*.yml', 'Opto schema YAML (*.yaml, *.yml)'}, 'Select opto schema', schemaDir);
+            figure(app.UIFigure);
+            app.UIFigure.Visible = 'on';
+            if isequal(file,0)
+                return
+            end
+
+            schemaPath = fullfile(path,file);
+            try
+                expData = build_bvgui_config_from_opto_schema(schemaPath);
+            catch err
+                app.debugMessage(['Schema import failed: ',err.message]);
+                return
+            end
+
+            schemaFolder = fileparts(schemaPath);
+            [~,schemaName] = fileparts(schemaFolder);
+            app.loadExperimentDataIntoGui(expData, [schemaName,'_bvgui']);
+            app.debugMessage(['Imported opto schema ',schemaName,' with ',num2str(length(expData.stims)),' stimulus/stimuli']);
         end
 
         % Button pushed function: RunButton
@@ -1764,6 +2006,13 @@ classdef bvGUI < matlab.apps.AppBase
                 return;
             end
             app.AnimalIDEditField.Value = animalIDInput;
+            % prompt before creating an expID or experiment folders
+            [experimentDescription, experimentUser, metadataCancelled] = app.promptExperimentStartInfo(bvData.stim_filename);
+            if metadataCancelled
+                app.debugMessage('Experiment start cancelled.');
+                app.restoreRunButton();
+                return;
+            end
             % get a new unique animal ID
             expID = newExpID(animalIDInput);
             animalID = expID(15:end);
@@ -1782,22 +2031,26 @@ classdef bvGUI < matlab.apps.AppBase
             bv_address = app.BVServerEditField.Value;
             bv_udp_port = 64645;
             msg = "mkdir" + " " + bvSavePath;
-            response = app.send_udp_command(bv_address, bv_udp_port, msg);
+            [response, responseDetail] = app.send_udp_command(bv_address, bv_udp_port, msg, 30);
             if response == 1
                 app.debugMessage('Make data folder command succeeded.');
             elseif response == -1
-                app.debugMessage('Make data folder command  failed.');
+                app.debugMessage(['Make data folder command failed. host=', char(bv_address), ' port=', num2str(bv_udp_port), ' cmd=', char(msg), ' detail=', app.jsonValueToText(responseDetail)]);
                 app.restoreRunButton();
                 return;
             else
-                app.debugMessage('Unexpected server response while creating data folder.');
+                app.debugMessage(['Unexpected server response while creating data folder. detail=', app.jsonValueToText(responseDetail)]);
                 app.restoreRunButton();
                 return;
             end         
-            % clear the log box
-            % prompt for basic experiment comment
-            inp_text = inputdlg('Experiment type?','',1,{bvData.stim_filename});
-            app.ExperimentlogTextArea.Value = {datestr(datetime),expID,inp_text{1},''};
+            % clear the log box and save experiment metadata
+            app.ExperimentlogTextArea.Value = {datestr(datetime),expID,['User: ',experimentUser],experimentDescription,''};
+            [metadataSaved, metadataErr] = app.writeExperimentMetadata(expSavePath, expID, animalID, experimentUser, experimentDescription, bvData.stim_filename);
+            if ~metadataSaved
+                app.debugMessage(metadataErr);
+                app.restoreRunButton();
+                return;
+            end
 
             completeStimSeq = app.buildCompleteStimSeq();
             % make sure bonvision server is in idle state 158.109.215.49
@@ -1879,7 +2132,7 @@ classdef bvGUI < matlab.apps.AppBase
                 return;
             end
             trialConditionIndices = conditionIndexByStimIdx(completeStimSeq);
-            [success, updateParamsErr] = app.sendExperimentParams(config, expID, stimulusConditions, trialConditionIndices);
+            [success, updateParamsErr] = app.sendExperimentParams(config, expID, stimulusConditions, trialConditionIndices, expSavePath);
             if ~success
                 app.debugMessage(updateParamsErr);
                 app.restoreRunButton();
@@ -1911,6 +2164,7 @@ classdef bvGUI < matlab.apps.AppBase
             daqEnabled = app.UITable_DAQs.Data.enabled;
 
             startDir = cd;
+            err_msg = '';
             cd(config.daqStartDir);
             app.debugMessage('Attempting to start all DAQs');
             for iDaq = 1:length(daqList)
@@ -1937,7 +2191,7 @@ classdef bvGUI < matlab.apps.AppBase
                             if daqEnabled(iDaqStop)
                                 app.debugMessage(['Stopping ',daqList{iDaqStop}]);
                                 try
-                                    [success,resp_msg] = eval(daqList{iDaqStop}(1:end-2));
+                                    [success,resp_msg] = eval([daqList{iDaqStop}(1:end-2),'(expID)']);
                                 catch daqStopErr
                                     success = false;
                                     resp_msg = daqStopErr.message;
@@ -2080,6 +2334,8 @@ classdef bvGUI < matlab.apps.AppBase
                     vr.enable = false;
                     vr.command = '';
                     needsDefaultTriggerGrating = app.trialNeedsDefaultBonvisionTrigger(expDataEval, iStim);
+                    rasterParams = [];
+                    clear rasterTrialCleanup;
 %                     % add synch square high
 %                     g = [];
 %                     g.angle = 0;
@@ -2117,8 +2373,6 @@ classdef bvGUI < matlab.apps.AppBase
 %                     % add grating to rig
 %                     rig.gratings(g);   
                     
-                    rasterParams = [];
-                    clear rasterTrialCleanup;
                     % generate commands to send stim to BV server
                     for iFeature = 1:length(expDataEval(completeStimSeq(iTrial)).features)
                         featureParamsCell = expDataEval(completeStimSeq(iTrial)).features(iFeature).params;
@@ -2185,13 +2439,9 @@ classdef bvGUI < matlab.apps.AppBase
                                 arduino_ip = '158.109.210.169';  % Replace with your Arduino's IP address
                                 arduino_port = 8888;  % Replace with your Arduino's port number
                                 
-                                % Create a UDP object
-                                u_opto = udp(arduino_ip, arduino_port);
-                                % Set a timeout for the socket operations (e.g., 5 seconds)
+                                % Create a UDP port using the modern MATLAB interface.
+                                u_opto = udpport("datagram", "IPV4");
                                 u_opto.Timeout = 5;
-                                
-                                % Open the connection
-                                fopen(u_opto);
                                 
                                 try
                                     % Message format: D,Fs,L,DC                                
@@ -2200,11 +2450,11 @@ classdef bvGUI < matlab.apps.AppBase
                                 
                                     % Send message
                                     fprintf('Sending message to Arduino UDP server: %s\n', msg_str);
-                                    fwrite(u_opto, message, 'uint8');
+                                    write(u_opto, message, 'uint8', arduino_ip, arduino_port);
                                 
                                     % Attempt to receive a response within the timeout period
                                     try
-                                        data = fread(u_opto, u_opto.BytesAvailable, 'uint8');
+                                        data = app.waitForUdpBytes(u_opto, u_opto.Timeout, false);
                                         fprintf('Received: %s\n', char(data)');
                                     catch
                                         % Handle the timeout case
@@ -2216,9 +2466,7 @@ classdef bvGUI < matlab.apps.AppBase
                                 
                                 % Clean up
                                 fprintf('Closing socket\n');
-                                fclose(u_opto);
-                                delete(u_opto);
-                                clear u_opto
+                                app.cleanupUdpSocket(u_opto);
                                 end
                         end
 
@@ -2379,26 +2627,6 @@ classdef bvGUI < matlab.apps.AppBase
                     drawnow limitrate;
                 end
                 
-                % request BV computer to copy data to server
-                bv_udp_server = bv_address;
-                bv_udp_port = 64645;
-                remote_path_python = strcat(remotePath,'\',animalID,'\',expID);
-                remote_path_python = strrep(remote_path_python,'\','/');          
-                msg = "sync" + " " + bvSavePath + " "  + remote_path_python;
-                
-                response = app.send_udp_command(bv_udp_server, bv_udp_port, msg);
-                if response == 1
-                    app.debugMessage('sync Command succeeded.');
-                elseif response == -1
-                    app.debugMessage('sync Command failed.');
-                    return;
-                else
-                    app.debugMessage(['Unexpected server response: ', responseStr]);
-                    return;
-                end
-
-                %u.delete;
-
                 % save experiment data
                 expDat.expID = expID;
                 expDat.stimOrder = completeStimSeq(1:iTrial);
@@ -2422,14 +2650,23 @@ classdef bvGUI < matlab.apps.AppBase
             cd(config.daqStopDir);
             app.debugMessage('Changed to DAQ stop dir.');
             for iDaqStop = length(daqList):-1:1
-                err_msg = '';
                 app.debugMessage(['Checking DAQ stop script ',num2str(iDaqStop),'/',num2str(length(daqList)),': ',daqList{iDaqStop}]);
                 if daqEnabled(iDaqStop)
                     app.debugMessage(['Stopping ',daqList{iDaqStop}]);
-                    [success,resp_msg] = eval(daqList{iDaqStop}(1:end-2));
+                    try
+                        [success,resp_msg] = eval([daqList{iDaqStop}(1:end-2),'(expID)']);
+                    catch daqStopErr
+                        success = false;
+                        resp_msg = daqStopErr.message;
+                    end
                     if ~success
                         app.debugMessage(['Error stopping ',daqList{iDaqStop}]);
-                        err_msg = [err_msg,'; ', ['Error stopping ',daqList{iDaqStop}]];
+                        if ~isempty(resp_msg)
+                            app.debugMessage(['Stop error detail for ',daqList{iDaqStop},': ',resp_msg]);
+                            err_msg = [err_msg,'; ', ['Error stopping ',daqList{iDaqStop},': ',resp_msg]];
+                        else
+                            err_msg = [err_msg,'; ', ['Error stopping ',daqList{iDaqStop}]];
+                        end
                     else
                         % app.debugMessage('OK');
                     end
@@ -2445,6 +2682,22 @@ classdef bvGUI < matlab.apps.AppBase
             [success, abortPhotoStimErr] = app.abortOpto2p(config);
             if ~success
                 app.debugMessage(abortPhotoStimErr);
+            end
+
+            % request BV computer to copy data to server after local cleanup
+            bv_udp_server = bv_address;
+            bv_udp_port = 64645;
+            remote_path_python = strcat(remotePath,'\',animalID,'\',expID);
+            remote_path_python = strrep(remote_path_python,'\','/');
+            msg = "sync" + " " + bvSavePath + " "  + remote_path_python;
+            app.debugMessage(['Sending sync command to ',char(bv_udp_server),':',num2str(bv_udp_port),' and waiting up to 30s for a reply']);
+            [syncDispatched, syncDetail] = app.send_udp_command_with_prompt(bv_udp_server, bv_udp_port, msg, 30, 'Bonvision sync');
+            if syncDispatched == 1
+                app.debugMessage('sync Command succeeded.');
+            elseif strcmp(syncDetail, 'Timed out waiting for UDP reply.')
+                app.debugMessage(['sync Command timed out. host=', char(bv_udp_server), ' port=', num2str(bv_udp_port), ' cmd=', char(msg)]);
+            else
+                app.debugMessage(['sync Command failed. host=', char(bv_udp_server), ' port=', num2str(bv_udp_port), ' cmd=', char(msg), ' detail=', app.jsonValueToText(syncDetail)]);
             end
 
             debugMessage(app,['Experiment complete - ',expID]);
@@ -3112,6 +3365,12 @@ classdef bvGUI < matlab.apps.AppBase
             app.NewButton.ButtonPushedFcn = createCallbackFcn(app, @NewButtonPushed, true);
             app.NewButton.Position = [297 637 100 22];
             app.NewButton.Text = 'New';
+
+            % Create ImportSchemaButton
+            app.ImportSchemaButton = uibutton(app.UIFigure, 'push');
+            app.ImportSchemaButton.ButtonPushedFcn = createCallbackFcn(app, @ImportSchemaButtonPushed, true);
+            app.ImportSchemaButton.Position = [629 637 120 22];
+            app.ImportSchemaButton.Text = 'Import schema';
 
             % Create NewFeatureListBoxLabel_2
             app.NewFeatureListBoxLabel_2 = uilabel(app.UIFigure);
