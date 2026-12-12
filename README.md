@@ -31,6 +31,9 @@ or `bvgui.protocol.image_set(folder, zebra=False).save(output_path)`.
 
 ## Timeline recordings
 
+See [DAQ launchers and live Timeline access](DAQ.md) for per-machine Python
+start/stop files, online samples and optional control of trial advancement.
+
 Enable daq00_TL in bvGUI or start acquisition separately with
 
 ```console

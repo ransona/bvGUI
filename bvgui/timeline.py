@@ -5,8 +5,10 @@ import base64
 import logging
 import math
 import threading
+import time
 import zlib
 from collections import deque
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
@@ -98,6 +100,21 @@ if __name__ == "__main__":
 """
 
 
+@dataclass(frozen=True)
+class LiveFrame:
+    """One consistent, read-only view of the last five seconds of this recording."""
+
+    sample_count: int
+    received_at: float
+    samples: np.ndarray
+    analysis: tuple | None
+    rate: int = RATE
+    names: tuple[str, ...] = tuple(CHANNELS)
+
+    def channel(self, name):
+        return self.samples[:, self.names.index(name)]
+
+
 class Timeline:
     def __init__(self, root=REMOTE, task_factory=ni_task, log=print):
         self.root = root
@@ -105,8 +122,18 @@ class Timeline:
         self.log = log
         self.thread = None
         self.done = threading.Event()
-        self.analysis = None
-        self.debug_data = None
+        self._lock = threading.Lock()
+        self._latest = None
+        self.error = self.debug_data = None
+
+    def latest(self) -> LiveFrame | None:
+        with self._lock:
+            return self._latest
+
+    @property
+    def analysis(self):
+        frame = self.latest()
+        return frame.analysis if frame else None
 
     def start(self, exp_id=None, debug=False):
         if self.thread and self.thread.is_alive():
@@ -125,7 +152,9 @@ class Timeline:
         if self.path.exists():
             raise FileExistsError(self.path)
         self.done.clear()
-        self.error = self.analysis = self.debug_data = None
+        with self._lock:
+            self._latest = None
+        self.error = self.debug_data = None
         self.count = 0
         self.task = self.factory()
         partial = self.path.with_suffix(".py.partial")
@@ -152,6 +181,7 @@ class Timeline:
                     self.task.read(number_of_samples_per_channel=RATE, timeout=3),
                     dtype="<f8",
                 ).T
+                received_at = time.monotonic()
                 if chunk.shape != (RATE, len(CHANNELS)):
                     raise ValueError(f"Bad DAQ shape {chunk.shape}")
                 self.file.write(
@@ -164,11 +194,21 @@ class Timeline:
                 if self.count >= LIMIT:
                     self.log("Timeline reached the three-hour limit")
                     break
-                data = np.vstack(recent)
+                # Each published buffer has independent immutable backing storage.
+                data = np.frombuffer(np.vstack(recent).tobytes(), dtype="<f8").reshape(
+                    -1, len(CHANNELS)
+                )
                 if debug:
                     self.debug_data = data[: -RATE + 1]
-                if self.count >= 5 * RATE:
-                    self.analysis = spectrum(data[:-RATE], RATE)
+                analysis = (
+                    spectrum(data[:-RATE], RATE) if self.count >= 5 * RATE else None
+                )
+                if analysis:
+                    for array in analysis[:3]:
+                        array.setflags(write=False)
+                frame = LiveFrame(self.count, received_at, data, analysis)
+                with self._lock:
+                    self._latest = frame
         except Exception as exc:
             logging.getLogger(__name__).exception("Timeline acquisition failed")
             self.error = exc

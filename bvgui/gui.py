@@ -110,7 +110,9 @@ class Window(Q.QWidget):
         table.setHorizontalHeaderLabels(["DAQ", "Enabled"])
         table.horizontalHeader().setSectionResizeMode(Q.QHeaderView.Stretch)
         for i, name in enumerate(self.config.devices):
-            table.setItem(i, 0, Q.QTableWidgetItem(name))
+            label = Q.QTableWidgetItem(name)
+            label.setFlags(QtCore.Qt.ItemIsEnabled | QtCore.Qt.ItemIsSelectable)
+            table.setItem(i, 0, label)
             item = Q.QTableWidgetItem()
             item.setCheckState(QtCore.Qt.Checked)
             item.setFlags(QtCore.Qt.ItemIsEnabled | QtCore.Qt.ItemIsUserCheckable)

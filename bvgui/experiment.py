@@ -11,7 +11,7 @@ import time
 from datetime import datetime
 from pathlib import Path, PureWindowsPath
 
-from . import network, udpqml
+from . import launchers, network
 from .protocol import iti_sequence, number
 from .rig import Rig, vr_commands
 from .timeline import REMOTE, Timeline, new_exp_id
@@ -51,7 +51,9 @@ class Config:
         self.opto = (
             (host, int(port)) if host and port.isdigit() and int(port) > 0 else None
         )
-        self.devices = dict(sorted(self.ini["daq"].items()))
+        if not self.ini.has_section("daq"):
+            self.ini.add_section("daq")
+        self.devices = launchers.discover(self.folder, self.ini["daq"])
 
     def save(self):
         self.ini["settings"]["bv_server"] = self.server
@@ -75,29 +77,60 @@ class Session:
         self.started = []
         self.start_failed = False
 
+        self.launchers = {}
+        self.trial_ready = None
+
+    def prepare_launchers(self, enabled):
+        for name in self.config.devices:
+            if name in enabled and name != launchers.TIMELINE:
+                self.launchers[name] = launchers.Device.load(self, name)
+        gate = self.config.folder / "trial_gate.py"
+        if gate.is_file():
+            if launchers.TIMELINE not in enabled:
+                raise ValueError("trial_gate.py requires daq00_TL to be enabled")
+            self.trial_ready = launchers.handler(gate, "ready")
+
     def daq(self, name, start):
         self.log(("Starting " if start else "Stopping ") + name)
-        driver, *args = self.config.devices[name].split()
-        cmd = "GOGO" if start else "STOP"
-        if driver == "timeline":
+        if name == launchers.TIMELINE:
             if start:
                 self.timeline.start(self.exp_id)
             else:
                 self.timeline.stop()
-        elif driver == "eyepy":
-            network.udp((args[0], int(args[1])), f"{cmd}*{self.exp_id}".encode())
-        elif driver == "scanimage":
-            host, remote, local, timeout = args
-            udpqml.request(
-                host,
-                int(remote),
-                int(local),
-                cmd,
-                self.exp_id,
-                30 if start else int(timeout),
-            )
-        else:
-            raise ValueError(f"Unknown DAQ {driver}")
+            return
+        if name not in self.launchers:
+            self.launchers[name] = launchers.Device.load(self, name)
+        device = self.launchers[name]
+        callback = device.start if start else device.stop
+        if callback(device) is False:
+            raise RuntimeError(f"{name} reported failure")
+
+    def wait_for_trial(self, index, stimulus_id):
+        """Check each fresh acquisition block before issuing any trial commands."""
+        if self.trial_ready is None:
+            return not self.abort.is_set()
+        self.log(f"Waiting for Timeline before trial {index + 1}")
+        previous = None
+        since = time.monotonic()
+        while not self.abort.is_set():
+            if self.timeline.done.is_set() or self.timeline.error:
+                raise RuntimeError(
+                    "Timeline stopped while waiting for trial"
+                ) from self.timeline.error
+            frame = self.timeline.latest()
+            timestamp = frame.received_at if frame is not None else since
+            if time.monotonic() - timestamp > 3:
+                raise TimeoutError("Timeline samples are stale")
+            if frame is not previous:
+                previous = frame
+                if self.trial_ready(frame, index, stimulus_id):
+                    if self.timeline.done.is_set() or time.monotonic() - timestamp > 3:
+                        raise RuntimeError(
+                            "Timeline no longer current after trial check"
+                        )
+                    return not self.abort.is_set()
+            self.abort.wait(0.05)
+        return False
 
     def error(self, exc):
         self.errors.append(str(exc))
@@ -221,6 +254,7 @@ class Session:
 
     def run(self, exp, animal, user, description, filename, randomise, delay, enabled):
         validate_animal(animal)
+        self.prepare_launchers(enabled)
         if not user.strip():
             raise ValueError("User required")
         cfg = self.config
@@ -276,8 +310,10 @@ class Session:
                     rig.send("dataset", "s", cfg.local)
                     self.abort.wait(2)
                     for index, i in enumerate(order):
-                        attempted = index + 1
                         try:
+                            if not self.wait_for_trial(index, i):
+                                break
+                            attempted = index + 1
                             self.trial(
                                 rig,
                                 resolved.stims[i - 1],

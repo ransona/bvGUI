@@ -346,3 +346,117 @@ def test_raster_failure(monkeypatch):
         network.raster(dict(params, duration="1"), "", lambda: False, print),
     ):
         pass
+
+
+def test_custom_launchers(session, tmp_path):
+    from bvgui.launchers import discover
+
+    for folder in ("daqStart", "daqStop"):
+        (tmp_path / folder).mkdir()
+    for name in ("daq05_B", "daq04_A"):
+        (tmp_path / "daqStart" / f"{name}_start.py").write_text("""
+def start(device):
+    device.state["id"] = device.exp_id
+    device.session.events.append(("launch",device.name))
+    # A running session retains its original stop callback.
+    (device.session.config.folder/"daqStop"/f"{device.name}_stop.py").write_text("raise RuntimeError()")
+""")
+        (tmp_path / "daqStop" / f"{name}_stop.py").write_text("""
+def stop(device):
+    assert device.state["id"] == device.exp_id
+    device.session.events.append(("release",device.name))
+""")
+    cfg = session.config
+    cfg.folder = tmp_path
+    cfg.devices = discover(tmp_path, {})
+    assert list(cfg.devices) == ["daq00_TL", "daq04_A", "daq05_B"]
+    run(session, [Stim()], ["daq04_A", "daq05_B"])
+    assert [event for event in session.events if event[0] in ("launch", "release")] == [
+        ("launch", "daq04_A"),
+        ("launch", "daq05_B"),
+        ("release", "daq05_B"),
+        ("release", "daq04_A"),
+    ]
+    assert not session.errors
+
+
+def test_preflight_before_hardware(session, tmp_path):
+    session.config.folder = tmp_path
+    with pytest.raises(FileNotFoundError):
+        run(session, [Stim()], ["daq00_TL", "daq01_EYEPY"])
+    assert not session.events
+    (tmp_path / "trial_gate.py").write_text("def ready(frame,index,stim):return True")
+    with pytest.raises(ValueError, match="requires daq00_TL"):
+        run(session, [Stim()])
+    assert not session.events
+
+
+def test_live_trial_gate(session, tmp_path):
+    import threading
+
+    import numpy as np
+
+    session.config.folder = tmp_path
+    (tmp_path / "trial_gate.py").write_text("""
+def ready(frame, index, stimulus_id):
+    assert index == 0 and stimulus_id == 1
+    return frame.channel("EPhys1")[-1] == 2
+""")
+    first_checked = threading.Event()
+    calls = []
+    task = Mock()
+
+    def read(**kwargs):
+        calls.append(1)
+        if len(calls) == 2:
+            assert first_checked.wait(2)
+        elif len(calls) > 2:
+            session.timeline.done.wait(2)
+        return np.full((6, 1000), len(calls), float)
+
+    task.read.side_effect = read
+    session.timeline.factory = lambda: task
+    seen = []
+
+    def pause(seconds):
+        if seconds == 0.05 and session.timeline.latest() is not None:
+            assert ("start",) not in session.events
+            if seen:
+                first_checked.set()
+        return threading.Event().wait(0.001)
+
+    session.abort.wait = pause
+    original = session.wait_for_trial
+
+    def check(index, stim):
+        predicate = session.trial_ready
+
+        def ready(frame, *args):
+            seen.append(frame)
+            return predicate(frame, *args)
+
+        session.trial_ready = ready
+        return original(index, stim)
+
+    session.wait_for_trial = check
+    run(session, [Stim()], ["daq00_TL"])
+    assert not session.errors
+    assert [f.sample_count for f in seen] == [1000, 2000]
+    assert seen[0].samples.shape == (1000, 6)
+    assert seen[1].samples.shape == (2000, 6)
+    assert seen[1].rate == 1000
+    with pytest.raises(ValueError):
+        seen[0].samples[0, 0] = 10
+    assert ("start",) in session.events
+    task.stop.assert_called_once()
+
+
+def test_gate_abort_and_stale(session):
+    import time
+
+    session.trial_ready = lambda *_: False
+    session.timeline.latest = Mock(return_value=Mock(received_at=time.monotonic() - 5))
+    with pytest.raises(TimeoutError):
+        session.wait_for_trial(0, 1)
+    session.abort.set()
+    assert not session.wait_for_trial(0, 1)

@@ -131,8 +131,14 @@ def test_machine_commands(monkeypatch):
         s.exp_id = "x"
         s.daq("daq01_EYEPY", True)
         send.assert_called_with((address, 1813), b"GOGO*x")
+        s.daq("daq01_EYEPY", False)
+        send.assert_called_with((address, 1813), b"STOP*x")
         s.daq("daq02_SI1", True)
         si.assert_called_with("158.109.214.227", 1813, 1814, "GOGO", "x", 30)
+        s.daq("daq02_SI1", False)
+        si.assert_called_with("158.109.214.227", 1813, 1814, "STOP", "x", 30)
+    s.daq("daq03_SI2", True)
+    si.assert_called_with("158.109.209.18", 1821, 1822, "GOGO", "x", 30)
     s.daq("daq03_SI2", False)
     si.assert_called_with("158.109.209.18", 1821, 1822, "STOP", "x", 10)
 
@@ -273,3 +279,43 @@ def test_gui_callbacks(tmp_path, monkeypatch):
     assert w.final_comment() == ("", False)
     w.close()
     assert helpers.legacy_loopback(0, 0)["reply_ok"]
+
+
+def test_gui_plots_while_recording(tmp_path):
+    import threading
+
+    app = Q.QApplication.instance() or Q.QApplication([])
+    w = Window("ar-lab-tl1")
+    w.config.remote = tmp_path
+    w.session = Session(w.config)
+    recorder = w.session.timeline
+    task = Mock()
+    plotted = threading.Event()
+    calls = 0
+
+    def read(**kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 6:
+            plotted.set()
+            recorder.done.wait(5)
+        data = np.zeros((6, 1000))
+        data[4] = np.sin(2 * np.pi * 8 * np.arange(1000) / 1000)
+        return data
+
+    task.read.side_effect = read
+    recorder.factory = lambda: task
+    path = recorder.start()
+    try:
+        assert plotted.wait(2)
+        assert not path.exists()
+        w.poll()
+        assert w.previous is recorder.latest().analysis
+        assert len(w.plot.figure.axes) == 5
+        assert recorder.latest().samples.shape == (5000, 6)
+        assert not recorder.done.is_set()
+    finally:
+        recorder.stop()
+        w.close()
+        app.processEvents()
+    assert path.exists()

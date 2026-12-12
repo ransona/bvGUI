@@ -32,7 +32,7 @@ Callback names are the original method names in [gui.py](bvgui/gui.py).
 | Opto enabled checks, schema consistency, condition file, prep, start_trial, check_idle, blank trigger | Stim.opto, Experiment.conditions, Opto | Repeated and selected trials, mixed and duplicate rejection, payload and order assertions |
 | Explicit trigger and abort helpers | Opto.trigger and Opto.abort | Exercised separately. Neither Run nor Test calls triggerOpto2pForTrial in the archive |
 | Raster validation, start, wait and cleanup | network.raster | Mocked ready/status/stop order and invalid reply cleanup |
-| EyePy and ScanImage, startup rollback, reverse shutdown | Session.daq, udpqml.py, INI daq section | Both address sets, UDP loopback with READY and confirmation, simulated failure |
+| EyePy and ScanImage, startup rollback, reverse shutdown | Session.daq, launchers.py, per-machine Python pairs, udpqml.py and INI endpoints | Both address sets, UDP loopback with READY and confirmation, simulated failure |
 | Abort, reset, logs, discard, sync and hashing | Window.execute, Session.finish | Partial export, button states, log opening, marker and hash arguments |
 | Stimulus and trial outputs | Experiment.export | MAT order and CSV rows for all bundled sets |
 | Timeline config, start, logData, stop, debug | timeline.py | Mock NI task, channel order and ranges, fixed-rate chunks, shortened time limit, error cleanup, integrated run and Python readback |
@@ -42,6 +42,15 @@ Callback names are the original method names in [gui.py](bvgui/gui.py).
 The six manual valve and reward controls have no operational body in the
 archive. The GO branch still sends pulseValve. Feature copy assigns to the
 next slot, replacing an existing feature there as the source does.
+
+## Launcher and online access checks
+
+The [DAQ extension](DAQ.md) adds custom script discovery and optional trial
+control. Tests exercise paired launchers, shared state, missing stops,
+mid-run edits, both directions of all bundled remote launchers, and the GUI
+plot reading the same live frame while the recording is still open. A
+synthetic EPhys1 input holds and releases a trial. Separate checks cover
+abort, stale data and disabled Timeline. No EEG classifier is included.
 
 ## Scope of verification
 
