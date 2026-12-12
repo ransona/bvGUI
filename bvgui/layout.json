@@ -1,0 +1,644 @@
+{
+  "source_sha256": "148199fba14c891fdb66681d9a2681e9cdc452d2b74ef7bcd8b2a4e2ee8ce1af",
+  "size": [
+    773,
+    668
+  ],
+  "controls": {
+    "StimulusListBoxLabel": {
+      "kind": "label",
+      "parent": "UIFigure",
+      "position": [
+        81,
+        605,
+        52,
+        22
+      ],
+      "Text": "Stimulus"
+    },
+    "StimulusListBox": {
+      "kind": "listbox",
+      "parent": "UIFigure",
+      "callbacks": {
+        "ValueChangedFcn": "StimulusListBoxValueChanged"
+      },
+      "position": [
+        148,
+        555,
+        100,
+        74
+      ]
+    },
+    "FeatureListBoxLabel": {
+      "kind": "label",
+      "parent": "UIFigure",
+      "position": [
+        86,
+        478,
+        47,
+        22
+      ],
+      "Text": "Feature"
+    },
+    "FeatureListBox": {
+      "kind": "listbox",
+      "parent": "UIFigure",
+      "callbacks": {
+        "ValueChangedFcn": "FeatureListBoxValueChanged"
+      },
+      "position": [
+        148,
+        428,
+        100,
+        74
+      ]
+    },
+    "UITable": {
+      "kind": "table",
+      "parent": "UIFigure",
+      "callbacks": {
+        "CellEditCallback": "UITableCellEdit"
+      },
+      "position": [
+        269,
+        403,
+        220,
+        196
+      ]
+    },
+    "NewFeatureListBoxLabel": {
+      "kind": "label",
+      "parent": "UIFigure",
+      "position": [
+        59,
+        398,
+        74,
+        22
+      ],
+      "Text": "New Feature"
+    },
+    "NewFeatureListBox": {
+      "kind": "listbox",
+      "parent": "UIFigure",
+      "callbacks": {
+        "ValueChangedFcn": "NewFeatureListBoxValueChanged"
+      },
+      "position": [
+        148,
+        348,
+        100,
+        74
+      ]
+    },
+    "ButtonAddFeature": {
+      "kind": "button",
+      "parent": "UIFigure",
+      "callbacks": {
+        "ButtonPushedFcn": "ButtonAddFeaturePushed"
+      },
+      "position": [
+        121,
+        452,
+        20,
+        20
+      ],
+      "Text": "+"
+    },
+    "ButtonRemoveFeature": {
+      "kind": "button",
+      "parent": "UIFigure",
+      "callbacks": {
+        "ButtonPushedFcn": "ButtonRemoveFeaturePushed"
+      },
+      "position": [
+        121,
+        432,
+        20,
+        20
+      ],
+      "Text": "-"
+    },
+    "ButtonAddStim": {
+      "kind": "button",
+      "parent": "UIFigure",
+      "callbacks": {
+        "ButtonPushedFcn": "ButtonAddStimPushed"
+      },
+      "position": [
+        121,
+        579,
+        20,
+        20
+      ],
+      "Text": "+"
+    },
+    "ButtonRemoveStim": {
+      "kind": "button",
+      "parent": "UIFigure",
+      "callbacks": {
+        "ButtonPushedFcn": "ButtonRemoveStimPushed"
+      },
+      "position": [
+        121,
+        559,
+        20,
+        20
+      ],
+      "Text": "-"
+    },
+    "LoadButton": {
+      "kind": "button",
+      "parent": "UIFigure",
+      "callbacks": {
+        "ButtonPushedFcn": "LoadButtonPushed"
+      },
+      "position": [
+        75,
+        637,
+        100,
+        22
+      ],
+      "Text": "Load"
+    },
+    "SaveButton": {
+      "kind": "button",
+      "parent": "UIFigure",
+      "callbacks": {
+        "ButtonPushedFcn": "SaveButtonPushed"
+      },
+      "position": [
+        186,
+        637,
+        100,
+        22
+      ],
+      "Text": "Save"
+    },
+    "RunButton": {
+      "kind": "button",
+      "parent": "UIFigure",
+      "callbacks": {
+        "ButtonPushedFcn": "RunButtonPushed"
+      },
+      "position": [
+        408,
+        637,
+        100,
+        22
+      ],
+      "Text": "Run"
+    },
+    "NewButton": {
+      "kind": "button",
+      "parent": "UIFigure",
+      "callbacks": {
+        "ButtonPushedFcn": "NewButtonPushed"
+      },
+      "position": [
+        297,
+        637,
+        100,
+        22
+      ],
+      "Text": "New"
+    },
+    "ImportSchemaButton": {
+      "kind": "button",
+      "parent": "UIFigure",
+      "callbacks": {
+        "ButtonPushedFcn": "ImportSchemaButtonPushed"
+      },
+      "position": [
+        629,
+        637,
+        120,
+        22
+      ],
+      "Text": "Import schema"
+    },
+    "NewFeatureListBoxLabel_2": {
+      "kind": "label",
+      "parent": "UIFigure",
+      "position": [
+        269,
+        602,
+        111,
+        22
+      ],
+      "Text": "Feature parameters"
+    },
+    "Openvalve1Button": {
+      "kind": "button",
+      "parent": "UIFigure",
+      "position": [
+        71,
+        286,
+        100,
+        22
+      ],
+      "Text": "Open valve 1"
+    },
+    "Closevalve1Button": {
+      "kind": "button",
+      "parent": "UIFigure",
+      "position": [
+        71,
+        256,
+        100,
+        22
+      ],
+      "Text": "Close valve 1"
+    },
+    "Openvalve2Button": {
+      "kind": "button",
+      "parent": "UIFigure",
+      "position": [
+        181,
+        286,
+        100,
+        22
+      ],
+      "Text": "Open valve 2"
+    },
+    "Closevalve2Button": {
+      "kind": "button",
+      "parent": "UIFigure",
+      "position": [
+        181,
+        256,
+        100,
+        22
+      ],
+      "Text": "Close valve 2"
+    },
+    "Rewardv1Button": {
+      "kind": "button",
+      "parent": "UIFigure",
+      "callbacks": {
+        "ButtonPushedFcn": "Rewardv1ButtonPushed"
+      },
+      "position": [
+        301,
+        286,
+        100,
+        22
+      ],
+      "Text": "Reward v1"
+    },
+    "Rewardv2Button": {
+      "kind": "button",
+      "parent": "UIFigure",
+      "position": [
+        301,
+        256,
+        100,
+        22
+      ],
+      "Text": "Reward v2"
+    },
+    "SettingsPanel": {
+      "kind": "panel",
+      "parent": "UIFigure",
+      "Title": "Settings",
+      "position": [
+        71,
+        31,
+        260,
+        221
+      ]
+    },
+    "BVServerEditFieldLabel": {
+      "kind": "label",
+      "parent": "SettingsPanel",
+      "position": [
+        16,
+        164,
+        60,
+        22
+      ],
+      "Text": "BV Server"
+    },
+    "BVServerEditField": {
+      "kind": "editfield",
+      "parent": "SettingsPanel",
+      "position": [
+        91,
+        164,
+        100,
+        22
+      ],
+      "Value": "127.0.0.1"
+    },
+    "SavesettingsButton": {
+      "kind": "button",
+      "parent": "SettingsPanel",
+      "callbacks": {
+        "ButtonPushedFcn": "SavesettingsButtonPushed"
+      },
+      "position": [
+        61,
+        11,
+        100,
+        22
+      ],
+      "Text": "Save settings"
+    },
+    "ResetButton": {
+      "kind": "button",
+      "parent": "UIFigure",
+      "callbacks": {
+        "ButtonPushedFcn": "ResetButtonPushed"
+      },
+      "position": [
+        518,
+        637,
+        100,
+        22
+      ],
+      "Text": "Reset"
+    },
+    "SequenceRepeatsEditFieldLabel": {
+      "kind": "label",
+      "parent": "UIFigure",
+      "position": [
+        533,
+        490,
+        60,
+        28
+      ],
+      "Text": "Sequence\nRepeats"
+    },
+    "SequenceRepeatsEditField": {
+      "kind": "editfield",
+      "parent": "UIFigure",
+      "position": [
+        607,
+        494,
+        101,
+        22
+      ],
+      "Value": "10"
+    },
+    "RepsEditFieldLabel": {
+      "kind": "label",
+      "parent": "UIFigure",
+      "position": [
+        80,
+        583,
+        34,
+        22
+      ],
+      "Text": "Reps"
+    },
+    "RepsEditField": {
+      "kind": "editfield",
+      "parent": "UIFigure",
+      "callbacks": {
+        "ValueChangingFcn": "RepsEditFieldValueChanging"
+      },
+      "position": [
+        80,
+        560,
+        37,
+        22
+      ],
+      "Value": "1"
+    },
+    "RandomiseCheckBox": {
+      "kind": "checkbox",
+      "parent": "UIFigure",
+      "Text": "Randomise",
+      "position": [
+        637,
+        598,
+        83,
+        22
+      ],
+      "Value": true
+    },
+    "FeedbackListBox": {
+      "kind": "listbox",
+      "parent": "UIFigure",
+      "position": [
+        343,
+        34,
+        418,
+        216
+      ]
+    },
+    "UITable_DAQs": {
+      "kind": "table",
+      "parent": "UIFigure",
+      "position": [
+        88,
+        74,
+        227,
+        109
+      ]
+    },
+    "AnimalIDEditFieldLabel": {
+      "kind": "label",
+      "parent": "UIFigure",
+      "position": [
+        535,
+        562,
+        58,
+        22
+      ],
+      "Text": "Animal ID"
+    },
+    "AnimalIDEditField": {
+      "kind": "editfield",
+      "parent": "UIFigure",
+      "position": [
+        608,
+        562,
+        100,
+        22
+      ],
+      "Value": "TEST"
+    },
+    "BuildSetButton": {
+      "kind": "button",
+      "parent": "UIFigure",
+      "callbacks": {
+        "ButtonPushedFcn": "BuildSetButtonPushed"
+      },
+      "position": [
+        151,
+        316,
+        100,
+        22
+      ],
+      "Text": "Build set"
+    },
+    "DelaysecsLabel": {
+      "kind": "label",
+      "parent": "UIFigure",
+      "position": [
+        494,
+        601,
+        72,
+        22
+      ],
+      "Text": "Delay (secs)"
+    },
+    "PreBlankText": {
+      "kind": "editfield",
+      "parent": "UIFigure",
+      "position": [
+        581,
+        601,
+        40,
+        22
+      ],
+      "Value": "0"
+    },
+    "TestStimBtn": {
+      "kind": "button",
+      "parent": "UIFigure",
+      "callbacks": {
+        "ButtonPushedFcn": "TestStimBtnButtonPushed"
+      },
+      "position": [
+        168,
+        518,
+        59,
+        21
+      ],
+      "Text": "Test"
+    },
+    "VariablesEditFieldLabel": {
+      "kind": "label",
+      "parent": "UIFigure",
+      "position": [
+        270,
+        350,
+        55,
+        22
+      ],
+      "Text": "Variables"
+    },
+    "VariablesEditField": {
+      "kind": "editfield",
+      "parent": "UIFigure",
+      "callbacks": {
+        "ValueChangedFcn": "VariablesEditFieldValueChanged",
+        "ValueChangingFcn": "VariablesEditFieldValueChanging"
+      },
+      "position": [
+        340,
+        348,
+        149,
+        25
+      ]
+    },
+    "CopyButton": {
+      "kind": "button",
+      "parent": "UIFigure",
+      "callbacks": {
+        "ButtonPushedFcn": "CopyButtonPushed"
+      },
+      "position": [
+        80,
+        517,
+        60,
+        22
+      ],
+      "Text": "Copy"
+    },
+    "FeatCopyButton": {
+      "kind": "button",
+      "parent": "UIFigure",
+      "callbacks": {
+        "ButtonPushedFcn": "FeatCopyButtonPushed"
+      },
+      "position": [
+        54,
+        428,
+        60,
+        22
+      ],
+      "Text": "Copy"
+    },
+    "ITIEditFieldLabel": {
+      "kind": "label",
+      "parent": "UIFigure",
+      "position": [
+        568,
+        529,
+        25,
+        22
+      ],
+      "Text": "ITI"
+    },
+    "ITIEditField": {
+      "kind": "editfield",
+      "parent": "UIFigure",
+      "position": [
+        608,
+        529,
+        100,
+        22
+      ],
+      "Value": "2"
+    },
+    "ExperimentlogTextAreaLabel": {
+      "kind": "label",
+      "parent": "UIFigure",
+      "position": [
+        508,
+        428,
+        86,
+        22
+      ],
+      "Text": "Experiment log"
+    },
+    "ExperimentlogTextArea": {
+      "kind": "textarea",
+      "parent": "UIFigure",
+      "position": [
+        518,
+        270,
+        243,
+        159
+      ]
+    },
+    "LogButton": {
+      "kind": "button",
+      "parent": "UIFigure",
+      "callbacks": {
+        "ButtonPushedFcn": "LogButtonPushed"
+      },
+      "position": [
+        715,
+        562,
+        46,
+        22
+      ],
+      "Text": "Log"
+    },
+    "PauseafterpreloadEditFieldLabel": {
+      "kind": "label",
+      "parent": "UIFigure",
+      "position": [
+        518,
+        455,
+        74,
+        30
+      ],
+      "Text": "Pause after preload"
+    },
+    "PauseafterpreloadEditField": {
+      "kind": "editfield",
+      "parent": "UIFigure",
+      "position": [
+        607,
+        455,
+        101,
+        23
+      ],
+      "Value": "5"
+    }
+  }
+}

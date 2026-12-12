@@ -1,7 +1,7 @@
 # Separate opto_raster feature
 
 The existing opto_2p/SLM feature and Arduino opto feature are unchanged.
-Use the independent **opto_raster** feature in MATLAB or Python bvGUI.
+Use the independent **opto_raster** feature in bvGUI.
 
 ## Feature fields
 
@@ -20,9 +20,9 @@ Mouse ID comes from the experiment's mouse selection, including test runs.
 Common-schema selection is independent of that mouse. Endpoints remain
 independent of the original opto_2p_listener and opto_2p_port settings.
 The feature contains no enable, trigger, timeout, host, or port fields. A
-present opto_raster feature is enabled. Python uses raster_listener,
-raster_port, and raster_trigger_timeout_s from the machine's bvGUI.ini;
-MATLAB uses its machine-level raster endpoint settings. Trigger mode and the
+present opto_raster feature is enabled. The client reads
+`BVG_RASTER_HOST`, `BVG_RASTER_PORT` and `BVG_RASTER_TRIGGER_TIMEOUT_S`
+(defaults 158.109.214.227, 8888 and 30 seconds). Trigger mode and the
 physical arm terminal are configured in the opto GUI settings popup/config.ini.
 
 ## Server storage and preparation
@@ -52,9 +52,7 @@ relative plane spacing is checked, allowing common schemas across mice.
 ```
 
 The request contains no duration or trigger override. The ready reply carries duration_s
-from the saved pattern. Python sends raster_describe first to obtain that
-length for its blank visual trial. Both clients use the server's duration for
-completion timeout; MATLAB caches the returned duration for the active pattern.
+from the saved pattern. The client caches this duration for the completion timeout.
 The client never falls back from a missing mouse schema to a common schema.
 
 After resource preload, clients request PREP/ARM and wait for the matching
@@ -68,7 +66,7 @@ Clients poll raster_status for successful completion and send raster_stop on
 cleanup/abort. A lost stimulation reply is not retried automatically. Missing
 schema/pattern, scope mismatch, stale scan config, occupied output or missing
 external terminal all produce errors. The test protocol is
-`examples/raster_stim_test.json`; catalog files for both machines have the new
+`examples/raster_stim_test.mat`; catalog files for both machines have the new
 common_schema field and no raster duration field.
 
 The backend currently requires 512x512 bidirectional scanning with one or at
